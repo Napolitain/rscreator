@@ -7,6 +7,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     EngineError, ProjectRepository, ProjectStore,
     job::{RenderEvent, RenderJob, RenderJobId, RenderResult},
+    sidecar::{SidecarSyncRequest, SidecarSyncSummary, sync_sidecars_with_store},
 };
 
 #[derive(Debug, Clone)]
@@ -57,6 +58,13 @@ where
     pub fn plan(&self, request: PlanRequest) -> Result<RenderPlan, EngineError> {
         let project = self.store.load(request.project_root())?;
         Ok(RenderPlan::build(&project.workspace, &project.manifest))
+    }
+
+    pub fn sync_sidecars(
+        &self,
+        request: SidecarSyncRequest,
+    ) -> Result<SidecarSyncSummary, EngineError> {
+        sync_sidecars_with_store(&self.store, &request)
     }
 
     pub fn spawn_plan_job(&self, request: PlanRequest) -> RenderJob {

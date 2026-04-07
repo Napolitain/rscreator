@@ -27,6 +27,14 @@ pub enum EngineError {
     },
     #[error("failed to write manifest {path}: {source}")]
     WriteManifest { path: PathBuf, source: io::Error },
+    #[error("failed to create sidecar directory {path}: {source}")]
+    CreateSidecarDirectory { path: PathBuf, source: io::Error },
+    #[error("failed to read sidecar directory {path}: {source}")]
+    ReadSidecarDirectory { path: PathBuf, source: io::Error },
+    #[error("failed to read sidecar text {path}: {source}")]
+    ReadSidecarText { path: PathBuf, source: io::Error },
+    #[error("invalid sidecar configuration: {0}")]
+    InvalidSidecar(String),
     #[error("background job failed: {0}")]
     Join(String),
     #[error("job cancelled")]

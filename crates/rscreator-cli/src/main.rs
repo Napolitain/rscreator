@@ -1,7 +1,7 @@
 use std::{path::PathBuf, process::ExitCode};
 
 use clap::{Parser, Subcommand, ValueEnum};
-use rscreator_engine::{Engine, PlanRequest, ProjectRepository};
+use rscreator_engine::{Engine, PlanRequest, ProjectRepository, SidecarSyncRequest};
 
 #[derive(Debug, Parser)]
 #[command(name = "rscreator")]
@@ -30,6 +30,12 @@ enum Command {
         /// Output format for the plan.
         #[arg(long, value_enum, default_value_t = PlanOutputFormat::Text)]
         format: PlanOutputFormat,
+    },
+    /// Scan gocreator-style sidecars and rewrite the manifest slides explicitly.
+    Sync {
+        /// Project root containing project.yaml.
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
     },
 }
 
@@ -74,6 +80,19 @@ async fn execute(command: Command) -> Result<String, Box<dyn std::error::Error>>
             let engine = Engine::new();
             let plan = engine.plan(PlanRequest::new(&path))?;
             render_plan_output(&plan, format)
+        }
+        Command::Sync { path } => {
+            let engine = Engine::new();
+            let summary = engine.sync_sidecars(SidecarSyncRequest::new(&path))?;
+            Ok(format!(
+                "Synced manifest at {}\nSlides directory: {}\nSlides: {}\nSource texts: {}\nText overrides: {}\nAudio overrides: {}",
+                summary.manifest_path.display(),
+                summary.slides_directory.display(),
+                summary.slide_count,
+                summary.source_text_count,
+                summary.text_override_count,
+                summary.audio_override_count
+            ))
         }
     }
 }
@@ -204,5 +223,38 @@ mod tests {
 
         assert!(output.contains("\"project_name\": \"Demo\""));
         assert!(output.contains("\"cache_layout\""));
+    }
+
+    #[tokio::test]
+    async fn execute_sync_updates_manifest_from_sidecars() {
+        let temp_dir = tempdir().expect("create tempdir");
+        let project_root = temp_dir.path().join("demo");
+
+        execute(Command::Init {
+            path: project_root.clone(),
+            name: Some("Demo".to_owned()),
+        })
+        .await
+        .expect("init command should succeed");
+
+        let slides_dir = project_root.join("assets/slides");
+        std::fs::write(slides_dir.join("01-cover.png"), "image").expect("write slide");
+        std::fs::write(slides_dir.join("01-cover.txt"), "Hello world").expect("write text");
+        std::fs::write(slides_dir.join("01-cover.fr.txt"), "Bonjour").expect("write text");
+
+        let output = execute(Command::Sync {
+            path: project_root.clone(),
+        })
+        .await
+        .expect("sync command should succeed");
+
+        let plan = rscreator_engine::Engine::new()
+            .plan(rscreator_engine::PlanRequest::new(&project_root))
+            .expect("plan project");
+
+        assert!(output.contains("Slides: 1"));
+        assert_eq!(plan.slide_count, 1);
+        assert_eq!(plan.slides[0].source_text_present, true);
+        assert_eq!(plan.slides[0].text_override_languages.len(), 1);
     }
 }
