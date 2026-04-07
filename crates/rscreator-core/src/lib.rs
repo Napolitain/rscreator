@@ -11,7 +11,7 @@ pub use language::LanguageTag;
 pub use manifest::{
     AssetKind, AssetRef, CacheMode, ImportMode, InputConfig, OpenAiConfig, OutputConfig,
     OutputFormat, ProjectManifest, ProjectMetadata, SidecarConfig, SlideNarration, SlideSpec,
-    SyncMode, WorkspaceConfig, WorkspaceOwnership,
+    SpeechSpeed, SyncMode, TtsLanguageConfig, WorkspaceConfig, WorkspaceOwnership,
 };
 pub use plan::{CacheLayout, PlanStage, PlannedSlide, RenderPlan};
 pub use workspace::{PROJECT_MANIFEST_FILE, WorkspacePaths};

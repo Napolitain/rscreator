@@ -83,6 +83,42 @@ impl ProjectManifest {
             )));
         }
 
+        if let Some(model) = &self.openai.translation_model
+            && model.trim().is_empty()
+        {
+            return Err(CoreError::InvalidManifest(
+                "openai.translation_model must not be empty when present".to_owned(),
+            ));
+        }
+
+        if self.openai.tts_model.trim().is_empty() {
+            return Err(CoreError::InvalidManifest(
+                "openai.tts_model must not be empty".to_owned(),
+            ));
+        }
+
+        if self.openai.voice.trim().is_empty() {
+            return Err(CoreError::InvalidManifest(
+                "openai.voice must not be empty".to_owned(),
+            ));
+        }
+
+        for (language, config) in &self.openai.per_language {
+            if !languages.contains(language) {
+                return Err(CoreError::InvalidManifest(format!(
+                    "openai.per_language contains language `{language}` that is not in output.languages"
+                )));
+            }
+
+            if let Some(voice) = &config.voice
+                && voice.trim().is_empty()
+            {
+                return Err(CoreError::InvalidManifest(format!(
+                    "openai.per_language[{language}].voice must not be empty when present"
+                )));
+            }
+        }
+
         let mut slide_ids = BTreeSet::new();
         let mut asset_ids = BTreeSet::new();
 
@@ -259,6 +295,10 @@ pub struct OpenAiConfig {
     pub tts_model: String,
     #[serde(default = "default_tts_voice")]
     pub voice: String,
+    #[serde(default)]
+    pub speed: SpeechSpeed,
+    #[serde(default)]
+    pub per_language: BTreeMap<LanguageTag, TtsLanguageConfig>,
 }
 
 impl Default for OpenAiConfig {
@@ -267,7 +307,69 @@ impl Default for OpenAiConfig {
             translation_model: None,
             tts_model: default_tts_model(),
             voice: default_tts_voice(),
+            speed: SpeechSpeed::default(),
+            per_language: BTreeMap::new(),
         }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct TtsLanguageConfig {
+    #[serde(default)]
+    pub voice: Option<String>,
+    #[serde(default)]
+    pub speed: Option<SpeechSpeed>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(try_from = "f32", into = "f32")]
+pub struct SpeechSpeed(u16);
+
+impl SpeechSpeed {
+    const MIN_MILLIS: u16 = 250;
+    const MAX_MILLIS: u16 = 4_000;
+    const DEFAULT_MILLIS: u16 = 1_000;
+
+    pub fn new(value: f32) -> Result<Self, CoreError> {
+        Self::try_from(value).map_err(CoreError::InvalidManifest)
+    }
+
+    pub fn as_f32(self) -> f32 {
+        self.0 as f32 / 1_000.0
+    }
+
+    pub fn fixed_key(self) -> String {
+        format!("{:.3}", self.as_f32())
+    }
+}
+
+impl Default for SpeechSpeed {
+    fn default() -> Self {
+        Self(Self::DEFAULT_MILLIS)
+    }
+}
+
+impl TryFrom<f32> for SpeechSpeed {
+    type Error = String;
+
+    fn try_from(value: f32) -> Result<Self, Self::Error> {
+        if !value.is_finite() {
+            return Err("openai.speed must be a finite number".to_owned());
+        }
+
+        let millis = (value * 1_000.0).round() as i32;
+        if !(Self::MIN_MILLIS as i32..=Self::MAX_MILLIS as i32).contains(&millis) {
+            return Err("openai.speed must be between 0.25 and 4.0".to_owned());
+        }
+
+        Ok(Self(millis as u16))
+    }
+}
+
+impl From<SpeechSpeed> for f32 {
+    fn from(value: SpeechSpeed) -> Self {
+        value.as_f32()
     }
 }
 
@@ -393,7 +495,10 @@ mod tests {
 
     use crate::{AssetId, LanguageTag, SlideId};
 
-    use super::{AssetKind, AssetRef, ProjectManifest, SlideNarration, SlideSpec};
+    use super::{
+        AssetKind, AssetRef, ProjectManifest, SlideNarration, SlideSpec, SpeechSpeed,
+        TtsLanguageConfig,
+    };
 
     fn make_slide(index: usize) -> SlideSpec {
         SlideSpec {
@@ -455,6 +560,30 @@ mod tests {
         assert!(manifest.validate().is_err());
     }
 
+    #[test]
+    fn openai_per_language_must_reference_an_output_language() {
+        let mut manifest = ProjectManifest::starter("Demo");
+        manifest.openai.per_language.insert(
+            LanguageTag::new("fr").expect("valid language tag"),
+            TtsLanguageConfig {
+                voice: Some("nova".to_owned()),
+                speed: None,
+            },
+        );
+
+        assert!(manifest.validate().is_err());
+    }
+
+    #[test]
+    fn speech_speed_must_stay_within_openai_bounds() {
+        assert!(SpeechSpeed::new(0.24).is_err());
+        assert!(SpeechSpeed::new(4.01).is_err());
+        assert_eq!(
+            SpeechSpeed::new(1.25).expect("valid speed").fixed_key(),
+            "1.250"
+        );
+    }
+
     fn language_tag_strategy() -> impl Strategy<Value = LanguageTag> {
         "[a-z]{2}(-[a-z0-9]{2,4}){0,2}".prop_map(|value| {
             LanguageTag::new(value).expect("generated language tag must be valid")
@@ -485,6 +614,15 @@ mod tests {
             manifest.output.languages = std::iter::once(input_language.clone())
                 .chain(extra_languages.into_iter())
                 .collect();
+            if manifest.output.languages.iter().any(|language| language.as_str() == "fr") {
+                manifest.openai.per_language.insert(
+                    LanguageTag::new("fr").expect("valid language tag"),
+                    TtsLanguageConfig {
+                        voice: Some("nova".to_owned()),
+                        speed: Some(SpeechSpeed::new(1.25).expect("valid speed")),
+                    },
+                );
+            }
 
             manifest.slides = slide_specs
                 .into_iter()

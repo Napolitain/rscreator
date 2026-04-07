@@ -4,7 +4,7 @@ use std::{
 };
 
 use blake3::Hasher;
-use rscreator_core::{LanguageTag, SlideId};
+use rscreator_core::{LanguageTag, SlideId, SpeechSpeed};
 use serde::{Deserialize, Serialize};
 
 use crate::{EngineError, LoadedProject, ProjectStore};
@@ -49,6 +49,7 @@ pub struct SpeechRequest {
     pub language: LanguageTag,
     pub model: String,
     pub voice: String,
+    pub speed: SpeechSpeed,
 }
 
 impl SpeechRequest {
@@ -58,6 +59,7 @@ impl SpeechRequest {
         hasher.update(self.language.as_str().as_bytes());
         hasher.update(self.model.as_bytes());
         hasher.update(self.voice.as_bytes());
+        hasher.update(self.speed.fixed_key().as_bytes());
         hasher.finalize().to_hex().to_string()
     }
 }
@@ -315,7 +317,20 @@ where
         text: text.to_owned(),
         language: language.clone(),
         model: project.manifest.openai.tts_model.clone(),
-        voice: project.manifest.openai.voice.clone(),
+        voice: project
+            .manifest
+            .openai
+            .per_language
+            .get(language)
+            .and_then(|config| config.voice.clone())
+            .unwrap_or_else(|| project.manifest.openai.voice.clone()),
+        speed: project
+            .manifest
+            .openai
+            .per_language
+            .get(language)
+            .and_then(|config| config.speed)
+            .unwrap_or(project.manifest.openai.speed),
     };
     let audio_cache_path = speech_cache_path(&project.workspace, language, &speech_request);
 
@@ -424,7 +439,7 @@ mod tests {
 
     use tempfile::tempdir;
 
-    use rscreator_core::{LanguageTag, ProjectManifest};
+    use rscreator_core::{LanguageTag, ProjectManifest, SpeechSpeed, TtsLanguageConfig};
 
     use crate::{EngineError, ProjectRepository};
 
@@ -611,6 +626,71 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn narration_resolution_applies_per_language_voice_settings() {
+        let (temp_dir, mut manifest) = setup_project();
+        let slides_dir = temp_dir.path().join("assets/slides");
+        fs::write(slides_dir.join("cover.png"), "image").expect("write slide");
+        manifest.openai.per_language.insert(
+            LanguageTag::new("fr").expect("valid language"),
+            TtsLanguageConfig {
+                voice: Some("nova".to_owned()),
+                speed: Some(SpeechSpeed::new(1.25).expect("valid speed")),
+            },
+        );
+        manifest.slides = vec![rscreator_core::SlideSpec {
+            id: rscreator_core::SlideId::new("cover").expect("valid slide id"),
+            asset: rscreator_core::AssetRef {
+                id: rscreator_core::AssetId::new("cover-asset").expect("valid asset id"),
+                kind: rscreator_core::AssetKind::Image,
+                path: "assets/slides/cover.png".to_owned(),
+            },
+            narration: rscreator_core::SlideNarration {
+                source_text: Some("Hello".to_owned()),
+                ..rscreator_core::SlideNarration::default()
+            },
+        }];
+        ProjectRepository::save_manifest(
+            &rscreator_core::WorkspacePaths::new(temp_dir.path()),
+            &manifest,
+        )
+        .expect("save manifest");
+
+        let translator = MockTranslator::default();
+        let synthesizer = MockSpeechSynthesizer::default();
+        resolve_narration_with_store(
+            &ProjectRepository,
+            &NarrationRequest::new(temp_dir.path()),
+            &translator,
+            &synthesizer,
+        )
+        .expect("resolve narration");
+
+        let calls = synthesizer.calls.lock().expect("lock synthesizer");
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0].voice, "alloy");
+        assert_eq!(calls[0].speed, SpeechSpeed::default());
+        assert_eq!(calls[1].voice, "nova");
+        assert_eq!(calls[1].speed, SpeechSpeed::new(1.25).expect("valid speed"));
+    }
+
+    #[test]
+    fn speech_cache_key_changes_with_speed() {
+        let base = SpeechRequest {
+            text: "hello".to_owned(),
+            language: LanguageTag::new("en").expect("valid language"),
+            model: "tts-1-hd".to_owned(),
+            voice: "alloy".to_owned(),
+            speed: SpeechSpeed::default(),
+        };
+        let faster = SpeechRequest {
+            speed: SpeechSpeed::new(1.25).expect("valid speed"),
+            ..base.clone()
+        };
+
+        assert_ne!(base.cache_key(), faster.cache_key());
     }
 
     #[test]

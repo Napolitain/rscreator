@@ -161,6 +161,7 @@ impl SpeechSynthesizer for OpenAiProvider {
             model: request.model.as_str(),
             voice: request.voice.as_str(),
             input: request.text.as_str(),
+            speed: request.speed.as_f32(),
             response_format: "mp3",
         };
 
@@ -236,6 +237,7 @@ struct SpeechSynthesisRequest<'a> {
     model: &'a str,
     voice: &'a str,
     input: &'a str,
+    speed: f32,
     response_format: &'a str,
 }
 
@@ -244,7 +246,7 @@ mod tests {
     use httpmock::prelude::*;
     use serde_json::json;
 
-    use rscreator_core::LanguageTag;
+    use rscreator_core::{LanguageTag, SpeechSpeed};
 
     use super::OpenAiProvider;
     use crate::{EngineError, SpeechRequest, SpeechSynthesizer, TranslationRequest, Translator};
@@ -317,6 +319,7 @@ mod tests {
                 .header("authorization", "Bearer test-key")
                 .body_contains("\"model\":\"tts-1-hd\"")
                 .body_contains("\"voice\":\"alloy\"")
+                .body_contains("\"speed\":1.25")
                 .body_contains("\"response_format\":\"mp3\"")
                 .body_contains("hello there");
             then.status(200).body(vec![1_u8, 2, 3, 4]);
@@ -330,6 +333,7 @@ mod tests {
                 language: LanguageTag::new("en").expect("language"),
                 model: "tts-1-hd".to_owned(),
                 voice: "alloy".to_owned(),
+                speed: SpeechSpeed::new(1.25).expect("speed"),
             })
             .expect("synthesize");
 
