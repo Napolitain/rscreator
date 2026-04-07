@@ -1,7 +1,11 @@
 use std::{path::PathBuf, process::ExitCode};
 
 use clap::{Parser, Subcommand, ValueEnum};
-use rscreator_engine::{Engine, PlanRequest, ProjectRepository, SidecarSyncRequest};
+use rscreator_engine::{
+    CommandRunner, Engine, EngineError, PlanRequest, ProjectRepository, RenderRequest,
+    SidecarSyncRequest, SpeechRequest, SpeechSynthesizer, SystemCommandRunner, TranslationRequest,
+    Translator,
+};
 
 #[derive(Debug, Parser)]
 #[command(name = "rscreator")]
@@ -37,6 +41,12 @@ enum Command {
         #[arg(long, default_value = ".")]
         path: PathBuf,
     },
+    /// Render the project with the current local backend.
+    Render {
+        /// Project root containing project.yaml.
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -66,6 +76,26 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 async fn execute(command: Command) -> Result<String, Box<dyn std::error::Error>> {
+    execute_with(
+        command,
+        &UnavailableTranslator,
+        &UnavailableSpeechSynthesizer,
+        &SystemCommandRunner,
+    )
+    .await
+}
+
+async fn execute_with<T, U, C>(
+    command: Command,
+    translator: &T,
+    synthesizer: &U,
+    command_runner: &C,
+) -> Result<String, Box<dyn std::error::Error>>
+where
+    T: Translator,
+    U: SpeechSynthesizer,
+    C: CommandRunner,
+{
     match command {
         Command::Init { path, name } => {
             let project_name = name.unwrap_or_else(|| default_project_name(&path));
@@ -93,6 +123,16 @@ async fn execute(command: Command) -> Result<String, Box<dyn std::error::Error>>
                 summary.text_override_count,
                 summary.audio_override_count
             ))
+        }
+        Command::Render { path } => {
+            let engine = Engine::new();
+            let summary = engine.render(
+                RenderRequest::new(&path),
+                translator,
+                synthesizer,
+                command_runner,
+            )?;
+            Ok(format_render_summary(&summary))
         }
     }
 }
@@ -147,13 +187,64 @@ fn render_text_plan(plan: &rscreator_core::RenderPlan) -> String {
     .join("\n")
 }
 
+fn format_render_summary(summary: &rscreator_engine::RenderSummary) -> String {
+    let outputs = summary
+        .outputs
+        .iter()
+        .map(|output| format!("{} -> {}", output.language, output.output_path.display()))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    format!(
+        "Rendered project at {}\nOutputs:\n{}\nRendered segments: {}\nRendered outputs: {}\nSegment cache hits: {}\nRender cache hits: {}",
+        summary.project_root.display(),
+        outputs,
+        summary.rendered_segments,
+        summary.rendered_outputs,
+        summary.segment_cache_hits,
+        summary.render_cache_hits
+    )
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+struct UnavailableTranslator;
+
+impl Translator for UnavailableTranslator {
+    fn translate(&self, _request: &TranslationRequest) -> Result<String, EngineError> {
+        Err(EngineError::Provider {
+            kind: "translation",
+            message: "OpenAI translation is not wired into the CLI yet".to_owned(),
+        })
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+struct UnavailableSpeechSynthesizer;
+
+impl SpeechSynthesizer for UnavailableSpeechSynthesizer {
+    fn synthesize(&self, _request: &SpeechRequest) -> Result<Vec<u8>, EngineError> {
+        Err(EngineError::Provider {
+            kind: "speech",
+            message: "OpenAI speech synthesis is not wired into the CLI yet".to_owned(),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use std::{fs, path::PathBuf, sync::Mutex};
+
     use tempfile::tempdir;
 
-    use rscreator_core::{ProjectManifest, RenderPlan, WorkspacePaths};
+    use rscreator_core::{LanguageTag, ProjectManifest, RenderPlan, WorkspacePaths};
+    use rscreator_engine::{
+        CommandRunner, EngineError, SpeechRequest, SpeechSynthesizer, TranslationRequest,
+        Translator,
+    };
 
-    use super::{Command, PlanOutputFormat, default_project_name, execute, render_plan_output};
+    use super::{
+        Command, PlanOutputFormat, default_project_name, execute, execute_with, render_plan_output,
+    };
 
     #[test]
     fn default_project_name_uses_last_path_component() {
@@ -256,5 +347,129 @@ mod tests {
         assert_eq!(plan.slide_count, 1);
         assert_eq!(plan.slides[0].source_text_present, true);
         assert_eq!(plan.slides[0].text_override_languages.len(), 1);
+    }
+
+    #[derive(Default)]
+    struct NoopTranslator;
+
+    impl Translator for NoopTranslator {
+        fn translate(&self, _request: &TranslationRequest) -> Result<String, EngineError> {
+            Err(EngineError::Provider {
+                kind: "translation",
+                message: "unexpected translation call".to_owned(),
+            })
+        }
+    }
+
+    #[derive(Default)]
+    struct NoopSpeechSynthesizer;
+
+    impl SpeechSynthesizer for NoopSpeechSynthesizer {
+        fn synthesize(&self, _request: &SpeechRequest) -> Result<Vec<u8>, EngineError> {
+            Err(EngineError::Provider {
+                kind: "speech",
+                message: "unexpected speech call".to_owned(),
+            })
+        }
+    }
+
+    #[derive(Default)]
+    struct MockCommandRunner {
+        calls: Mutex<Vec<(String, Vec<String>)>>,
+    }
+
+    impl CommandRunner for MockCommandRunner {
+        fn run(&self, program: &str, args: &[String]) -> Result<(), EngineError> {
+            self.calls
+                .lock()
+                .expect("lock calls")
+                .push((program.to_owned(), args.to_vec()));
+            if let Some(output_path) = args.last() {
+                let output_path = PathBuf::from(output_path);
+                if let Some(parent) = output_path.parent() {
+                    fs::create_dir_all(parent).expect("create output dir");
+                }
+                fs::write(output_path, "video").expect("write output");
+            }
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn execute_render_renders_prerecorded_project() {
+        let temp_dir = tempdir().expect("create tempdir");
+        let project_root = temp_dir.path().join("demo");
+
+        execute(Command::Init {
+            path: project_root.clone(),
+            name: Some("Demo".to_owned()),
+        })
+        .await
+        .expect("init command should succeed");
+
+        let slides_dir = project_root.join("assets/slides");
+        fs::write(slides_dir.join("slide1.png"), "image-1").expect("write slide 1");
+        fs::write(slides_dir.join("slide2.png"), "image-2").expect("write slide 2");
+        fs::write(slides_dir.join("slide1.wav"), "audio-1").expect("write audio 1");
+        fs::write(slides_dir.join("slide2.wav"), "audio-2").expect("write audio 2");
+
+        let mut manifest = ProjectManifest::starter("Demo");
+        manifest.slides = vec![
+            rscreator_core::SlideSpec {
+                id: rscreator_core::SlideId::new("slide1").expect("valid slide id"),
+                asset: rscreator_core::AssetRef {
+                    id: rscreator_core::AssetId::new("asset1").expect("valid asset id"),
+                    kind: rscreator_core::AssetKind::Image,
+                    path: "assets/slides/slide1.png".to_owned(),
+                },
+                narration: rscreator_core::SlideNarration {
+                    audio_overrides: [(
+                        LanguageTag::new("en").expect("valid language"),
+                        "assets/slides/slide1.wav".to_owned(),
+                    )]
+                    .into_iter()
+                    .collect(),
+                    ..rscreator_core::SlideNarration::default()
+                },
+            },
+            rscreator_core::SlideSpec {
+                id: rscreator_core::SlideId::new("slide2").expect("valid slide id"),
+                asset: rscreator_core::AssetRef {
+                    id: rscreator_core::AssetId::new("asset2").expect("valid asset id"),
+                    kind: rscreator_core::AssetKind::Image,
+                    path: "assets/slides/slide2.png".to_owned(),
+                },
+                narration: rscreator_core::SlideNarration {
+                    audio_overrides: [(
+                        LanguageTag::new("en").expect("valid language"),
+                        "assets/slides/slide2.wav".to_owned(),
+                    )]
+                    .into_iter()
+                    .collect(),
+                    ..rscreator_core::SlideNarration::default()
+                },
+            },
+        ];
+        rscreator_engine::ProjectRepository::save_manifest(
+            &WorkspacePaths::new(&project_root),
+            &manifest,
+        )
+        .expect("save manifest");
+
+        let command_runner = MockCommandRunner::default();
+        let output = execute_with(
+            Command::Render {
+                path: project_root.clone(),
+            },
+            &NoopTranslator,
+            &NoopSpeechSynthesizer,
+            &command_runner,
+        )
+        .await
+        .expect("render command should succeed");
+
+        assert!(output.contains("Rendered segments: 2"));
+        assert!(project_root.join("out/output-en.mp4").exists());
+        assert_eq!(command_runner.calls.lock().expect("lock calls").len(), 3);
     }
 }
