@@ -7,6 +7,10 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     EngineError, ProjectRepository, ProjectStore,
     job::{RenderEvent, RenderJob, RenderJobId, RenderResult},
+    narration::{
+        NarrationRequest, NarrationResolution, SpeechSynthesizer, Translator,
+        resolve_narration_with_store,
+    },
     sidecar::{SidecarSyncRequest, SidecarSyncSummary, sync_sidecars_with_store},
 };
 
@@ -65,6 +69,19 @@ where
         request: SidecarSyncRequest,
     ) -> Result<SidecarSyncSummary, EngineError> {
         sync_sidecars_with_store(&self.store, &request)
+    }
+
+    pub fn resolve_narration<T, U>(
+        &self,
+        request: NarrationRequest,
+        translator: &T,
+        synthesizer: &U,
+    ) -> Result<NarrationResolution, EngineError>
+    where
+        T: Translator,
+        U: SpeechSynthesizer,
+    {
+        resolve_narration_with_store(&self.store, &request, translator, synthesizer)
     }
 
     pub fn spawn_plan_job(&self, request: PlanRequest) -> RenderJob {

@@ -555,6 +555,7 @@ dependencies = [
 name = "rscreator-engine"
 version = "0.1.0"
 dependencies = [
+ "blake3",
  "rscreator-core",
  "serde",
  "serde_yaml",

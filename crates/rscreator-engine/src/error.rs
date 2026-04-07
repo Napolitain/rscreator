@@ -35,6 +35,18 @@ pub enum EngineError {
     ReadSidecarText { path: PathBuf, source: io::Error },
     #[error("invalid sidecar configuration: {0}")]
     InvalidSidecar(String),
+    #[error("manifest references missing asset {0}")]
+    MissingAsset(PathBuf),
+    #[error("invalid narration configuration: {0}")]
+    InvalidNarration(String),
+    #[error("failed to create cache directory {path}: {source}")]
+    CreateCacheDirectory { path: PathBuf, source: io::Error },
+    #[error("failed to read cache file {path}: {source}")]
+    ReadCacheFile { path: PathBuf, source: io::Error },
+    #[error("failed to write cache file {path}: {source}")]
+    WriteCacheFile { path: PathBuf, source: io::Error },
+    #[error("{kind} provider failed: {message}")]
+    Provider { kind: &'static str, message: String },
     #[error("background job failed: {0}")]
     Join(String),
     #[error("job cancelled")]
