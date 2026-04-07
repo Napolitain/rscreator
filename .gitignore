@@ -3,3 +3,5 @@
 /fuzz/artifacts
 /fuzz/coverage
 /crates/rscreator-core/proptest-regressions
+/mutants.out
+/mutants.out.old
