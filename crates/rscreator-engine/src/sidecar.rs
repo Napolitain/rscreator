@@ -1,12 +1,14 @@
 use std::{
     cmp::Ordering,
     collections::{BTreeMap, BTreeSet, HashSet},
-    fs,
+    fs, io,
     path::{Path, PathBuf},
+    process::Command,
 };
 
+use blake3::Hasher;
 use rscreator_core::{
-    AssetId, AssetKind, AssetRef, LanguageTag, ProjectManifest, SlideId, SlideNarration, SlideSpec,
+    AssetId, AssetKind, AssetRef, LanguageTag, SlideId, SlideNarration, SlideSpec,
 };
 use serde::{Deserialize, Serialize};
 
@@ -46,8 +48,16 @@ pub(crate) fn sync_sidecars_with_store<S: ProjectStore>(
     store: &S,
     request: &SidecarSyncRequest,
 ) -> Result<SidecarSyncSummary, EngineError> {
+    sync_sidecars_with_store_and_expander(store, request, &SystemPdfPageExpander)
+}
+
+fn sync_sidecars_with_store_and_expander<S: ProjectStore, E: PdfPageExpander>(
+    store: &S,
+    request: &SidecarSyncRequest,
+    pdf_page_expander: &E,
+) -> Result<SidecarSyncSummary, EngineError> {
     let mut project = store.load(request.project_root())?;
-    let sync_result = scan_sidecars(&project)?;
+    let sync_result = scan_sidecars(&project, pdf_page_expander)?;
     project.manifest.slides = sync_result.slides;
     store.save_manifest(&project.workspace, &project.manifest)?;
 
@@ -59,12 +69,41 @@ struct SidecarSyncResult {
     summary: SidecarSyncSummary,
 }
 
-fn scan_sidecars(project: &LoadedProject) -> Result<SidecarSyncResult, EngineError> {
+#[derive(Debug, Clone)]
+struct SlideAssetEntry {
+    label: String,
+    asset_kind: AssetKind,
+    asset_path: String,
+    narration_stem: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PdfExpandedPage {
+    file_name: String,
+    manifest_path: String,
+}
+
+trait PdfPageExpander {
+    fn expand(
+        &self,
+        source_absolute_path: &Path,
+        output_root_absolute: &Path,
+        output_root_relative: &str,
+    ) -> Result<Vec<PdfExpandedPage>, EngineError>;
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+struct SystemPdfPageExpander;
+
+fn scan_sidecars<E: PdfPageExpander>(
+    project: &LoadedProject,
+    pdf_page_expander: &E,
+) -> Result<SidecarSyncResult, EngineError> {
     let slides_dir_relative = normalize_relative_dir(&project.manifest.sidecars.slides_dir)?;
     let slides_dir_absolute = project.workspace.root().join(&slides_dir_relative);
     let index = SidecarDirectory::load(&slides_dir_absolute, &slides_dir_relative)?;
 
-    let slides = index.build_slide_specs(&project.manifest)?;
+    let slides = index.build_slide_specs(project, pdf_page_expander)?;
     let summary = SidecarSyncSummary {
         project_root: project.workspace.root().to_path_buf(),
         manifest_path: project.workspace.manifest_path(),
@@ -142,16 +181,59 @@ impl SidecarDirectory {
         })
     }
 
-    fn build_slide_specs(&self, manifest: &ProjectManifest) -> Result<Vec<SlideSpec>, EngineError> {
-        let slide_assets = self
-            .file_names
+    fn build_slide_specs<E: PdfPageExpander>(
+        &self,
+        project: &LoadedProject,
+        pdf_page_expander: &E,
+    ) -> Result<Vec<SlideSpec>, EngineError> {
+        let slide_assets = self.build_slide_assets(pdf_page_expander)?;
+
+        slide_assets
             .iter()
-            .filter_map(|file_name| supported_slide_kind(file_name).map(|kind| (file_name, kind)))
             .enumerate()
-            .map(|(index, (file_name, kind))| {
-                self.build_slide_spec(index, file_name, kind, &manifest.input.language)
+            .map(|(index, entry)| {
+                self.build_slide_spec(index, entry, &project.manifest.input.language)
             })
-            .collect::<Result<Vec<_>, EngineError>>()?;
+            .collect::<Result<Vec<_>, EngineError>>()
+    }
+
+    fn build_slide_assets<E: PdfPageExpander>(
+        &self,
+        pdf_page_expander: &E,
+    ) -> Result<Vec<SlideAssetEntry>, EngineError> {
+        let pdf_output_root_absolute = self.absolute_dir.join(".pdf");
+        let pdf_output_root_relative = join_manifest_path(&self.relative_dir, ".pdf");
+        let mut slide_assets = Vec::new();
+
+        for file_name in &self.file_names {
+            let Some(kind) = supported_slide_kind(file_name) else {
+                continue;
+            };
+
+            if kind == AssetKind::Pdf {
+                let expanded_pages = pdf_page_expander.expand(
+                    &self.absolute_dir.join(file_name),
+                    &pdf_output_root_absolute,
+                    &pdf_output_root_relative,
+                )?;
+                for expanded_page in expanded_pages {
+                    slide_assets.push(SlideAssetEntry {
+                        label: expanded_page.file_name.clone(),
+                        asset_kind: AssetKind::Image,
+                        narration_stem: file_stem(&expanded_page.file_name).to_owned(),
+                        asset_path: expanded_page.manifest_path,
+                    });
+                }
+                continue;
+            }
+
+            slide_assets.push(SlideAssetEntry {
+                label: file_name.clone(),
+                asset_kind: kind,
+                narration_stem: file_stem(file_name).to_owned(),
+                asset_path: self.relative_file_path(file_name),
+            });
+        }
 
         Ok(slide_assets)
     }
@@ -159,13 +241,11 @@ impl SidecarDirectory {
     fn build_slide_spec(
         &self,
         index: usize,
-        file_name: &str,
-        asset_kind: AssetKind,
+        asset: &SlideAssetEntry,
         input_language: &LanguageTag,
     ) -> Result<SlideSpec, EngineError> {
-        let stem = file_stem(file_name);
-        let id_suffix = slugify_component(stem);
-        let candidate_bases = slide_narration_base_candidates(stem);
+        let id_suffix = slugify_component(&asset.narration_stem);
+        let candidate_bases = slide_narration_base_candidates(&asset.narration_stem);
         let source_text = self.resolve_source_text(&candidate_bases, input_language)?;
         let input_audio = self.resolve_input_audio(&candidate_bases, input_language)?;
         let text_overrides = self.resolve_text_overrides(&candidate_bases, input_language)?;
@@ -177,7 +257,8 @@ impl SidecarDirectory {
 
         if source_text.is_none() && !audio_overrides.contains_key(input_language) {
             return Err(EngineError::InvalidSidecar(format!(
-                "slide `{file_name}` has no source narration sidecar for `{input_language}`"
+                "slide `{}` has no source narration sidecar for `{input_language}`",
+                asset.label
             )));
         }
 
@@ -185,8 +266,8 @@ impl SidecarDirectory {
             id: SlideId::new(format!("slide_{index:04}_{id_suffix}"))?,
             asset: AssetRef {
                 id: AssetId::new(format!("asset_{index:04}_{id_suffix}"))?,
-                kind: asset_kind,
-                path: self.relative_file_path(file_name),
+                kind: asset.asset_kind,
+                path: asset.asset_path.clone(),
             },
             narration: SlideNarration {
                 source_text,
@@ -403,6 +484,114 @@ impl SidecarDirectory {
     }
 }
 
+impl PdfPageExpander for SystemPdfPageExpander {
+    fn expand(
+        &self,
+        source_absolute_path: &Path,
+        output_root_absolute: &Path,
+        output_root_relative: &str,
+    ) -> Result<Vec<PdfExpandedPage>, EngineError> {
+        let source_hash = hash_file(source_absolute_path)?;
+        let base_name = sanitize_pdf_artifact_name(file_stem(
+            source_absolute_path
+                .file_name()
+                .and_then(|file_name| file_name.to_str())
+                .ok_or_else(|| {
+                    EngineError::InvalidSidecar(format!(
+                        "PDF path `{}` has no valid file name",
+                        source_absolute_path.display()
+                    ))
+                })?,
+        ));
+        let artifact_dir_name = format!("{}-{}", base_name, &source_hash[..12]);
+        let artifact_dir_absolute = output_root_absolute.join(&artifact_dir_name);
+        let artifact_dir_relative = join_manifest_path(output_root_relative, &artifact_dir_name);
+
+        if let Some(cached_pages) = load_cached_pdf_pages(
+            &artifact_dir_absolute,
+            &artifact_dir_relative,
+            &base_name,
+            &source_hash,
+        )? {
+            return Ok(cached_pages);
+        }
+
+        match fs::remove_dir_all(&artifact_dir_absolute) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(source) => {
+                return Err(EngineError::CreateDirectory {
+                    path: artifact_dir_absolute.clone(),
+                    source,
+                });
+            }
+        }
+        fs::create_dir_all(&artifact_dir_absolute).map_err(|source| {
+            EngineError::CreateDirectory {
+                path: artifact_dir_absolute.clone(),
+                source,
+            }
+        })?;
+
+        let page_count = get_pdf_page_count(source_absolute_path)?;
+        if page_count < 1 {
+            return Err(EngineError::InvalidSidecar(format!(
+                "PDF `{}` does not contain any pages",
+                source_absolute_path.display()
+            )));
+        }
+
+        let split_template_absolute =
+            artifact_dir_absolute.join(format!("{base_name}-page-%04d.pdf"));
+        run_pdf_command(
+            "pdfseparate",
+            source_absolute_path,
+            &[
+                source_absolute_path.display().to_string(),
+                split_template_absolute.display().to_string(),
+            ],
+        )?;
+
+        let mut rendered_pages = Vec::with_capacity(page_count);
+        for page in 1..=page_count {
+            let split_pdf_absolute =
+                artifact_dir_absolute.join(format!("{base_name}-page-{page:04}.pdf"));
+            let render_base_absolute =
+                artifact_dir_absolute.join(format!("{base_name}-page-{page:04}"));
+            run_pdf_command(
+                "pdftocairo",
+                source_absolute_path,
+                &[
+                    "-png".to_owned(),
+                    "-singlefile".to_owned(),
+                    split_pdf_absolute.display().to_string(),
+                    render_base_absolute.display().to_string(),
+                ],
+            )?;
+
+            let rendered_page_absolute = render_base_absolute.with_extension("png");
+            if !rendered_page_absolute.exists() {
+                return Err(EngineError::InvalidSidecar(format!(
+                    "rendered PDF page missing for `{}`: {}",
+                    source_absolute_path.display(),
+                    rendered_page_absolute.display()
+                )));
+            }
+
+            rendered_pages.push(PdfExpandedPage {
+                file_name: format!("{base_name}-page-{page:04}.png"),
+                manifest_path: join_manifest_path(
+                    &artifact_dir_relative,
+                    &format!("{base_name}-page-{page:04}.png"),
+                ),
+            });
+        }
+
+        save_pdf_cache_manifest(&artifact_dir_absolute, &source_hash, page_count)?;
+        Ok(rendered_pages)
+    }
+}
+
 fn normalize_relative_dir(value: &str) -> Result<String, EngineError> {
     let trimmed = value.trim_matches('/');
     if trimmed.is_empty() {
@@ -415,6 +604,225 @@ fn normalize_relative_dir(value: &str) -> Result<String, EngineError> {
 
 fn join_manifest_path(directory: &str, file_name: &str) -> String {
     format!("{}/{}", directory.trim_end_matches('/'), file_name)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct PdfCacheManifest {
+    source_hash: String,
+    page_count: usize,
+}
+
+fn load_cached_pdf_pages(
+    artifact_dir_absolute: &Path,
+    artifact_dir_relative: &str,
+    base_name: &str,
+    source_hash: &str,
+) -> Result<Option<Vec<PdfExpandedPage>>, EngineError> {
+    let manifest_path = artifact_dir_absolute.join("manifest.json");
+    let manifest_source = match fs::read_to_string(&manifest_path) {
+        Ok(source) => source,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => {
+            return Err(EngineError::ReadCacheFile {
+                path: manifest_path,
+                source,
+            });
+        }
+    };
+
+    let manifest: PdfCacheManifest = match serde_json::from_str(&manifest_source) {
+        Ok(manifest) => manifest,
+        Err(_) => return Ok(None),
+    };
+    if manifest.source_hash != source_hash || manifest.page_count == 0 {
+        return Ok(None);
+    }
+
+    let mut pages = Vec::with_capacity(manifest.page_count);
+    for page in 1..=manifest.page_count {
+        let file_name = format!("{base_name}-page-{page:04}.png");
+        let rendered_page_absolute = artifact_dir_absolute.join(&file_name);
+        if !rendered_page_absolute.exists() {
+            return Ok(None);
+        }
+        pages.push(PdfExpandedPage {
+            file_name: file_name.clone(),
+            manifest_path: join_manifest_path(artifact_dir_relative, &file_name),
+        });
+    }
+
+    Ok(Some(pages))
+}
+
+fn save_pdf_cache_manifest(
+    artifact_dir_absolute: &Path,
+    source_hash: &str,
+    page_count: usize,
+) -> Result<(), EngineError> {
+    let manifest_path = artifact_dir_absolute.join("manifest.json");
+    let manifest = PdfCacheManifest {
+        source_hash: source_hash.to_owned(),
+        page_count,
+    };
+    let data = serde_json::to_string(&manifest).map_err(|error| {
+        EngineError::InvalidSidecar(format!(
+            "failed to serialize PDF cache manifest `{}`: {error}",
+            manifest_path.display()
+        ))
+    })?;
+    fs::write(&manifest_path, data).map_err(|source| EngineError::WriteCacheFile {
+        path: manifest_path,
+        source,
+    })
+}
+
+fn get_pdf_page_count(source_absolute_path: &Path) -> Result<usize, EngineError> {
+    let output = run_pdf_command(
+        "pdfinfo",
+        source_absolute_path,
+        &[source_absolute_path.display().to_string()],
+    )?;
+    let (page_count, encrypted) = parse_pdf_info_output(&output)?;
+    if encrypted {
+        return Err(EngineError::InvalidSidecar(format!(
+            "encrypted PDFs are not supported: {}",
+            source_absolute_path.display()
+        )));
+    }
+    Ok(page_count)
+}
+
+fn parse_pdf_info_output(output: &[u8]) -> Result<(usize, bool), EngineError> {
+    let mut page_count = None;
+    let mut encrypted = false;
+
+    for line in String::from_utf8_lossy(output).lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+
+        if let Some(value) = line.strip_prefix("Pages:") {
+            let value = value.trim();
+            let parsed_page_count = value.parse::<usize>().map_err(|_| {
+                EngineError::InvalidSidecar(format!("invalid PDF page count `{value}`"))
+            })?;
+            page_count = Some(parsed_page_count);
+            continue;
+        }
+
+        if let Some(value) = line.strip_prefix("Encrypted:") {
+            encrypted = !value.trim().to_ascii_lowercase().starts_with("no");
+        }
+    }
+
+    match page_count {
+        Some(page_count) => Ok((page_count, encrypted)),
+        None => Err(EngineError::InvalidSidecar(
+            "PDF page count not found in pdfinfo output".to_owned(),
+        )),
+    }
+}
+
+fn run_pdf_command(
+    program: &str,
+    source_absolute_path: &Path,
+    args: &[String],
+) -> Result<Vec<u8>, EngineError> {
+    let output = Command::new(program).args(args).output().map_err(|error| {
+        EngineError::InvalidSidecar(format_pdf_command_error(
+            program,
+            source_absolute_path,
+            Some(&error),
+            &[],
+        ))
+    })?;
+    if output.status.success() {
+        return Ok(output.stdout);
+    }
+
+    let output_text = if !output.stderr.is_empty() {
+        output.stderr
+    } else {
+        output.stdout
+    };
+    Err(EngineError::InvalidSidecar(format_pdf_command_error(
+        program,
+        source_absolute_path,
+        None,
+        &output_text,
+    )))
+}
+
+fn format_pdf_command_error(
+    program: &str,
+    source_absolute_path: &Path,
+    io_error: Option<&io::Error>,
+    output: &[u8],
+) -> String {
+    if let Some(error) = io_error
+        && error.kind() == io::ErrorKind::NotFound
+    {
+        return format!(
+            "PDF input requires {program} in PATH to process {}",
+            source_absolute_path.display()
+        );
+    }
+
+    let output_text = String::from_utf8_lossy(output).trim().to_owned();
+    let lower_output = output_text.to_ascii_lowercase();
+    if lower_output.contains("encrypted") || lower_output.contains("password") {
+        return format!(
+            "encrypted PDFs are not supported: {}",
+            source_absolute_path.display()
+        );
+    }
+    if output_text.is_empty() {
+        return format!("{program} failed for {}", source_absolute_path.display());
+    }
+    format!(
+        "{program} failed for {}: {output_text}",
+        source_absolute_path.display()
+    )
+}
+
+fn hash_file(path: &Path) -> Result<String, EngineError> {
+    let content = fs::read(path).map_err(|source| EngineError::ReadCacheFile {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let mut hasher = Hasher::new();
+    hasher.update(&content);
+    Ok(hasher.finalize().to_hex().to_string())
+}
+
+fn sanitize_pdf_artifact_name(name: &str) -> String {
+    let mut sanitized = String::new();
+    let mut last_was_separator = false;
+
+    for character in name.chars() {
+        if character.is_ascii_alphanumeric()
+            || character == '.'
+            || character == '_'
+            || character == '-'
+        {
+            sanitized.push(character);
+            last_was_separator = false;
+            continue;
+        }
+
+        if !last_was_separator {
+            sanitized.push('-');
+            last_was_separator = true;
+        }
+    }
+
+    let sanitized = sanitized.trim_matches(&['-', '.'][..]).to_owned();
+    if sanitized.is_empty() {
+        "slide".to_owned()
+    } else {
+        sanitized
+    }
 }
 
 fn file_stem(file_name: &str) -> &str {
@@ -552,17 +960,49 @@ fn compare_numeric_tokens(left: &str, right: &str) -> Ordering {
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
+    use std::{collections::BTreeMap, fs, sync::Mutex};
 
     use tempfile::tempdir;
 
     use rscreator_core::LanguageTag;
 
-    use crate::{ProjectRepository, sidecar::sync_sidecars_with_store};
+    use crate::{EngineError, ProjectRepository, sidecar::sync_sidecars_with_store};
 
     use super::{
-        SidecarSyncRequest, compare_natural_case_insensitive, slide_narration_base_candidates,
+        PdfExpandedPage, PdfPageExpander, SidecarSyncRequest, compare_natural_case_insensitive,
+        parse_pdf_info_output, sanitize_pdf_artifact_name, slide_narration_base_candidates,
+        sync_sidecars_with_store_and_expander,
     };
+
+    #[derive(Default)]
+    struct MockPdfPageExpander {
+        calls: Mutex<Vec<String>>,
+        results: BTreeMap<String, Vec<PdfExpandedPage>>,
+    }
+
+    impl PdfPageExpander for MockPdfPageExpander {
+        fn expand(
+            &self,
+            source_absolute_path: &std::path::Path,
+            _output_root_absolute: &std::path::Path,
+            _output_root_relative: &str,
+        ) -> Result<Vec<PdfExpandedPage>, EngineError> {
+            let file_name = source_absolute_path
+                .file_name()
+                .and_then(|value| value.to_str())
+                .expect("valid file name")
+                .to_owned();
+            self.calls
+                .lock()
+                .expect("lock calls")
+                .push(file_name.clone());
+            self.results.get(&file_name).cloned().ok_or_else(|| {
+                EngineError::InvalidSidecar(format!(
+                    "unexpected PDF expansion request: {file_name}"
+                ))
+            })
+        }
+    }
 
     #[test]
     fn natural_sort_matches_expected_slide_order() {
@@ -587,6 +1027,24 @@ mod tests {
                 "02-handout-p7".to_owned()
             ]
         );
+    }
+
+    #[test]
+    fn parse_pdf_info_output_reads_page_count_and_encryption() {
+        let (page_count, encrypted) =
+            parse_pdf_info_output(b"Title: demo\nPages: 12\nEncrypted: no\n")
+                .expect("parse pdfinfo");
+        assert_eq!(page_count, 12);
+        assert!(!encrypted);
+    }
+
+    #[test]
+    fn sanitize_pdf_artifact_name_matches_expected_shape() {
+        assert_eq!(
+            sanitize_pdf_artifact_name("Quarterly Review (final)"),
+            "Quarterly-Review-final"
+        );
+        assert_eq!(sanitize_pdf_artifact_name("..."), "slide");
     }
 
     #[test]
@@ -707,6 +1165,78 @@ mod tests {
         assert_eq!(
             project.manifest.slides[0].narration.source_text.as_deref(),
             Some("Page narration")
+        );
+    }
+
+    #[test]
+    fn sync_sidecars_expands_raw_pdfs_into_page_slides() {
+        let temp_dir = tempdir().expect("create tempdir");
+        ProjectRepository::initialize(temp_dir.path(), "Demo").expect("initialize project");
+        let slides_dir = temp_dir.path().join("assets/slides");
+
+        fs::write(slides_dir.join("01-intro.png"), "image").expect("write slide");
+        fs::write(slides_dir.join("01-intro.txt"), "Intro").expect("write text");
+        fs::write(slides_dir.join("02-handout.pdf"), "pdf").expect("write pdf");
+        fs::write(slides_dir.join("02-handout-p001.txt"), "Page one").expect("write page 1 text");
+        fs::write(slides_dir.join("02-handout-page-0002.txt"), "Page two")
+            .expect("write page 2 text");
+
+        let pdf_expander = MockPdfPageExpander {
+            results: [(
+                "02-handout.pdf".to_owned(),
+                vec![
+                    PdfExpandedPage {
+                        file_name: "02-handout-page-0001.png".to_owned(),
+                        manifest_path:
+                            "assets/slides/.pdf/02-handout-hash123/02-handout-page-0001.png"
+                                .to_owned(),
+                    },
+                    PdfExpandedPage {
+                        file_name: "02-handout-page-0002.png".to_owned(),
+                        manifest_path:
+                            "assets/slides/.pdf/02-handout-hash123/02-handout-page-0002.png"
+                                .to_owned(),
+                    },
+                ],
+            )]
+            .into_iter()
+            .collect(),
+            ..MockPdfPageExpander::default()
+        };
+
+        let summary = sync_sidecars_with_store_and_expander(
+            &ProjectRepository,
+            &SidecarSyncRequest::new(temp_dir.path()),
+            &pdf_expander,
+        )
+        .expect("sync should succeed");
+        let project = ProjectRepository::load(temp_dir.path()).expect("reload project");
+
+        assert_eq!(summary.slide_count, 3);
+        assert_eq!(
+            pdf_expander.calls.lock().expect("lock calls").as_slice(),
+            &["02-handout.pdf".to_owned()]
+        );
+        assert_eq!(
+            project
+                .manifest
+                .slides
+                .iter()
+                .map(|slide| slide.asset.path.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                "assets/slides/01-intro.png".to_owned(),
+                "assets/slides/.pdf/02-handout-hash123/02-handout-page-0001.png".to_owned(),
+                "assets/slides/.pdf/02-handout-hash123/02-handout-page-0002.png".to_owned(),
+            ]
+        );
+        assert_eq!(
+            project.manifest.slides[1].narration.source_text.as_deref(),
+            Some("Page one")
+        );
+        assert_eq!(
+            project.manifest.slides[2].narration.source_text.as_deref(),
+            Some("Page two")
         );
     }
 }

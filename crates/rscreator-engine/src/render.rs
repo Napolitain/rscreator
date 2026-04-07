@@ -232,6 +232,10 @@ fn render_segment<C: CommandRunner>(
         Some(RenderableAssetKind::Video) => {
             render_video_segment(command_runner, asset_path, audio_path, output_path)
         }
+        None if is_pdf_asset(asset_path) => Err(EngineError::UnsupportedRender(format!(
+            "PDF assets must be expanded during `rscreator sync` before rendering: `{}`",
+            asset_path.display()
+        ))),
         None => Err(EngineError::UnsupportedRender(format!(
             "unsupported renderable asset `{}`; only image and video slides are currently supported",
             asset_path.display()
@@ -484,6 +488,15 @@ fn is_supported_video(path: &Path) -> bool {
                 || extension == "mov"
                 || extension == "mkv"
                 || extension == "webm"
+    )
+}
+
+fn is_pdf_asset(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|extension| extension.to_str())
+            .map(|extension| extension.to_ascii_lowercase()),
+        Some(extension) if extension == "pdf"
     )
 }
 
@@ -765,7 +778,7 @@ mod tests {
         assert!(
             error
                 .to_string()
-                .contains("only image and video slides are currently supported")
+                .contains("must be expanded during `rscreator sync` before rendering")
         );
     }
 }

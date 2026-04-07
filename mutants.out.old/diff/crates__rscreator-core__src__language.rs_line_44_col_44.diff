@@ -1,0 +1,21 @@
+--- crates/rscreator-core/src/language.rs
++++ replace > with == in normalize_tag
+@@ -36,17 +36,17 @@
+ impl fmt::Display for LanguageTag {
+     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+         f.write_str(&self.0)
+     }
+ }
+ 
+ fn normalize_tag(value: &str) -> Result<String, CoreError> {
+     let trimmed = value.trim();
+-    if trimmed.is_empty() || trimmed.len() > 35 {
++    if trimmed.is_empty() || trimmed.len() == /* ~ changed by cargo-mutants ~ */ 35 {
+         return Err(CoreError::InvalidLanguageTag(value.to_owned()));
+     }
+ 
+     let parts: Vec<_> = trimmed.split('-').collect();
+     if parts.is_empty() {
+         return Err(CoreError::InvalidLanguageTag(value.to_owned()));
+     }
+ 

@@ -1,0 +1,3 @@
+crates/rscreator-core/src/language.rs:43:5: replace normalize_tag -> Result<String, CoreError> with Ok(String::new())
+crates/rscreator-core/src/language.rs:43:5: replace normalize_tag -> Result<String, CoreError> with Ok("xyzzy".into())
+crates/rscreator-core/src/language.rs:44:44: replace > with < in normalize_tag

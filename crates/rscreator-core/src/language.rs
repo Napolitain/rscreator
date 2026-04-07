@@ -72,6 +72,20 @@ mod tests {
         assert!(LanguageTag::new("en-").is_err());
     }
 
+    #[test]
+    fn accepts_tags_at_total_length_limit() {
+        let tag = "abcdefgh-ijklmnop-qrstuvwx-abcde-ab";
+        assert_eq!(tag.len(), 35);
+        assert!(LanguageTag::new(tag).is_ok());
+    }
+
+    #[test]
+    fn rejects_tags_longer_than_total_length_limit() {
+        let tag = "abcdefgh-ijklmnop-qrstuvwx-abcde-abc";
+        assert_eq!(tag.len(), 36);
+        assert!(LanguageTag::new(tag).is_err());
+    }
+
     proptest! {
         #[test]
         fn normalizes_ascii_language_tags(parts in proptest::collection::vec("[A-Za-z0-9]{1,8}", 1..4)) {

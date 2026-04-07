@@ -1,0 +1,162 @@
+[
+  {
+    "diff": "--- crates/rscreator-core/src/language.rs\n+++ replace normalize_tag -> Result<String, CoreError> with Ok(String::new())\n@@ -35,33 +35,17 @@\n \n impl fmt::Display for LanguageTag {\n     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {\n         f.write_str(&self.0)\n     }\n }\n \n fn normalize_tag(value: &str) -> Result<String, CoreError> {\n-    let trimmed = value.trim();\n-    if trimmed.is_empty() || trimmed.len() > 35 {\n-        return Err(CoreError::InvalidLanguageTag(value.to_owned()));\n-    }\n-\n-    let parts: Vec<_> = trimmed.split('-').collect();\n-    if parts.is_empty() {\n-        return Err(CoreError::InvalidLanguageTag(value.to_owned()));\n-    }\n-\n-    for part in &parts {\n-        if part.is_empty() || part.len() > 8 || !part.chars().all(|ch| ch.is_ascii_alphanumeric()) {\n-            return Err(CoreError::InvalidLanguageTag(value.to_owned()));\n-        }\n-    }\n-\n-    Ok(trimmed.to_ascii_lowercase())\n+    Ok(String::new()) /* ~ changed by cargo-mutants ~ */\n }\n \n #[cfg(test)]\n mod tests {\n     use proptest::prelude::*;\n \n     use super::LanguageTag;\n \n",
+    "file": "crates/rscreator-core/src/language.rs",
+    "function": {
+      "function_name": "normalize_tag",
+      "return_type": "-> Result<String, CoreError>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 60
+        },
+        "start": {
+          "column": 1,
+          "line": 42
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "crates/rscreator-core/src/language.rs:43:5: replace normalize_tag -> Result<String, CoreError> with Ok(String::new())",
+    "package": "rscreator-core",
+    "replacement": "Ok(String::new())",
+    "span": {
+      "end": {
+        "column": 37,
+        "line": 59
+      },
+      "start": {
+        "column": 5,
+        "line": 43
+      }
+    }
+  },
+  {
+    "diff": "--- crates/rscreator-core/src/language.rs\n+++ replace normalize_tag -> Result<String, CoreError> with Ok(\"xyzzy\".into())\n@@ -35,33 +35,17 @@\n \n impl fmt::Display for LanguageTag {\n     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {\n         f.write_str(&self.0)\n     }\n }\n \n fn normalize_tag(value: &str) -> Result<String, CoreError> {\n-    let trimmed = value.trim();\n-    if trimmed.is_empty() || trimmed.len() > 35 {\n-        return Err(CoreError::InvalidLanguageTag(value.to_owned()));\n-    }\n-\n-    let parts: Vec<_> = trimmed.split('-').collect();\n-    if parts.is_empty() {\n-        return Err(CoreError::InvalidLanguageTag(value.to_owned()));\n-    }\n-\n-    for part in &parts {\n-        if part.is_empty() || part.len() > 8 || !part.chars().all(|ch| ch.is_ascii_alphanumeric()) {\n-            return Err(CoreError::InvalidLanguageTag(value.to_owned()));\n-        }\n-    }\n-\n-    Ok(trimmed.to_ascii_lowercase())\n+    Ok(\"xyzzy\".into()) /* ~ changed by cargo-mutants ~ */\n }\n \n #[cfg(test)]\n mod tests {\n     use proptest::prelude::*;\n \n     use super::LanguageTag;\n \n",
+    "file": "crates/rscreator-core/src/language.rs",
+    "function": {
+      "function_name": "normalize_tag",
+      "return_type": "-> Result<String, CoreError>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 60
+        },
+        "start": {
+          "column": 1,
+          "line": 42
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "crates/rscreator-core/src/language.rs:43:5: replace normalize_tag -> Result<String, CoreError> with Ok(\"xyzzy\".into())",
+    "package": "rscreator-core",
+    "replacement": "Ok(\"xyzzy\".into())",
+    "span": {
+      "end": {
+        "column": 37,
+        "line": 59
+      },
+      "start": {
+        "column": 5,
+        "line": 43
+      }
+    }
+  },
+  {
+    "diff": "--- crates/rscreator-core/src/language.rs\n+++ replace || with && in normalize_tag\n@@ -36,17 +36,17 @@\n impl fmt::Display for LanguageTag {\n     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {\n         f.write_str(&self.0)\n     }\n }\n \n fn normalize_tag(value: &str) -> Result<String, CoreError> {\n     let trimmed = value.trim();\n-    if trimmed.is_empty() || trimmed.len() > 35 {\n+    if trimmed.is_empty() && /* ~ changed by cargo-mutants ~ */ trimmed.len() > 35 {\n         return Err(CoreError::InvalidLanguageTag(value.to_owned()));\n     }\n \n     let parts: Vec<_> = trimmed.split('-').collect();\n     if parts.is_empty() {\n         return Err(CoreError::InvalidLanguageTag(value.to_owned()));\n     }\n \n",
+    "file": "crates/rscreator-core/src/language.rs",
+    "function": {
+      "function_name": "normalize_tag",
+      "return_type": "-> Result<String, CoreError>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 60
+        },
+        "start": {
+          "column": 1,
+          "line": 42
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "crates/rscreator-core/src/language.rs:44:27: replace || with && in normalize_tag",
+    "package": "rscreator-core",
+    "replacement": "&&",
+    "span": {
+      "end": {
+        "column": 29,
+        "line": 44
+      },
+      "start": {
+        "column": 27,
+        "line": 44
+      }
+    }
+  },
+  {
+    "diff": "--- crates/rscreator-core/src/language.rs\n+++ replace > with == in normalize_tag\n@@ -36,17 +36,17 @@\n impl fmt::Display for LanguageTag {\n     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {\n         f.write_str(&self.0)\n     }\n }\n \n fn normalize_tag(value: &str) -> Result<String, CoreError> {\n     let trimmed = value.trim();\n-    if trimmed.is_empty() || trimmed.len() > 35 {\n+    if trimmed.is_empty() || trimmed.len() == /* ~ changed by cargo-mutants ~ */ 35 {\n         return Err(CoreError::InvalidLanguageTag(value.to_owned()));\n     }\n \n     let parts: Vec<_> = trimmed.split('-').collect();\n     if parts.is_empty() {\n         return Err(CoreError::InvalidLanguageTag(value.to_owned()));\n     }\n \n",
+    "file": "crates/rscreator-core/src/language.rs",
+    "function": {
+      "function_name": "normalize_tag",
+      "return_type": "-> Result<String, CoreError>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 60
+        },
+        "start": {
+          "column": 1,
+          "line": 42
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "crates/rscreator-core/src/language.rs:44:44: replace > with == in normalize_tag",
+    "package": "rscreator-core",
+    "replacement": "==",
+    "span": {
+      "end": {
+        "column": 45,
+        "line": 44
+      },
+      "start": {
+        "column": 44,
+        "line": 44
+      }
+    }
+  },
+  {
+    "diff": "--- crates/rscreator-core/src/language.rs\n+++ replace > with < in normalize_tag\n@@ -36,17 +36,17 @@\n impl fmt::Display for LanguageTag {\n     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {\n         f.write_str(&self.0)\n     }\n }\n \n fn normalize_tag(value: &str) -> Result<String, CoreError> {\n     let trimmed = value.trim();\n-    if trimmed.is_empty() || trimmed.len() > 35 {\n+    if trimmed.is_empty() || trimmed.len() < /* ~ changed by cargo-mutants ~ */ 35 {\n         return Err(CoreError::InvalidLanguageTag(value.to_owned()));\n     }\n \n     let parts: Vec<_> = trimmed.split('-').collect();\n     if parts.is_empty() {\n         return Err(CoreError::InvalidLanguageTag(value.to_owned()));\n     }\n \n",
+    "file": "crates/rscreator-core/src/language.rs",
+    "function": {
+      "function_name": "normalize_tag",
+      "return_type": "-> Result<String, CoreError>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 60
+        },
+        "start": {
+          "column": 1,
+          "line": 42
+        }
+      }
+    },
+    "genre": "BinaryOperator",
+    "name": "crates/rscreator-core/src/language.rs:44:44: replace > with < in normalize_tag",
+    "package": "rscreator-core",
+    "replacement": "<",
+    "span": {
+      "end": {
+        "column": 45,
+        "line": 44
+      },
+      "start": {
+        "column": 44,
+        "line": 44
+      }
+    }
+  }
+]

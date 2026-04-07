@@ -1,0 +1,2 @@
+crates/rscreator-core/src/language.rs:44:27: replace || with && in normalize_tag
+crates/rscreator-core/src/language.rs:44:44: replace > with == in normalize_tag

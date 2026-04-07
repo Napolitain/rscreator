@@ -1,0 +1,37 @@
+--- crates/rscreator-core/src/language.rs
++++ replace normalize_tag -> Result<String, CoreError> with Ok("xyzzy".into())
+@@ -35,33 +35,17 @@
+ 
+ impl fmt::Display for LanguageTag {
+     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+         f.write_str(&self.0)
+     }
+ }
+ 
+ fn normalize_tag(value: &str) -> Result<String, CoreError> {
+-    let trimmed = value.trim();
+-    if trimmed.is_empty() || trimmed.len() > 35 {
+-        return Err(CoreError::InvalidLanguageTag(value.to_owned()));
+-    }
+-
+-    let parts: Vec<_> = trimmed.split('-').collect();
+-    if parts.is_empty() {
+-        return Err(CoreError::InvalidLanguageTag(value.to_owned()));
+-    }
+-
+-    for part in &parts {
+-        if part.is_empty() || part.len() > 8 || !part.chars().all(|ch| ch.is_ascii_alphanumeric()) {
+-            return Err(CoreError::InvalidLanguageTag(value.to_owned()));
+-        }
+-    }
+-
+-    Ok(trimmed.to_ascii_lowercase())
++    Ok("xyzzy".into()) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ #[cfg(test)]
+ mod tests {
+     use proptest::prelude::*;
+ 
+     use super::LanguageTag;
+ 

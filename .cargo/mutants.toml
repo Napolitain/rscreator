@@ -1,0 +1,4 @@
+exclude_globs = ["fuzz/**"]
+minimum_test_timeout = 20
+timeout_multiplier = 2.0
+test_workspace = true
