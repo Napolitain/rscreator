@@ -5,7 +5,7 @@ use std::{
 };
 
 use blake3::Hasher;
-use rscreator_core::{LanguageTag, OutputFormat};
+use rscreator_core::{LanguageTag, MediaAlignment, OutputFormat};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -51,35 +51,42 @@ pub struct LanguageRenderOutput {
     pub segment_count: usize,
 }
 
-pub trait CommandRunner: Send + Sync {
-    fn run(&self, program: &str, args: &[String]) -> Result<(), EngineError>;
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandOutput {
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+    pub success: bool,
 }
 
-#[derive(Debug, Default, Clone, Copy)]
-pub struct SystemCommandRunner;
-
-impl CommandRunner for SystemCommandRunner {
-    fn run(&self, program: &str, args: &[String]) -> Result<(), EngineError> {
+pub trait CommandRunner: Send + Sync {
+    fn capture(&self, program: &str, args: &[String]) -> Result<CommandOutput, EngineError> {
         let output = Command::new(program).args(args).output().map_err(|error| {
             EngineError::CommandFailed {
                 program: program.to_owned(),
                 message: error.to_string(),
             }
         })?;
+        Ok(CommandOutput {
+            stdout: output.stdout,
+            stderr: output.stderr,
+            success: output.status.success(),
+        })
+    }
 
-        if output.status.success() {
+    fn run(&self, program: &str, args: &[String]) -> Result<(), EngineError> {
+        let output = self.capture(program, args)?;
+        if output.success {
             return Ok(());
         }
 
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-        let message = if !stderr.is_empty() { stderr } else { stdout };
-        Err(EngineError::CommandFailed {
-            program: program.to_owned(),
-            message,
-        })
+        Err(command_failure(program, &output))
     }
 }
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SystemCommandRunner;
+
+impl CommandRunner for SystemCommandRunner {}
 
 pub(crate) fn render_with_store<S, T, U, C>(
     store: &S,
@@ -176,7 +183,12 @@ fn render_language<C: CommandRunner>(
     let mut segment_paths = Vec::with_capacity(language.slides.len());
 
     for slide in &language.slides {
-        let segment_path = segment_cache_path(&project.workspace, &language.language, slide)?;
+        let segment_path = segment_cache_path(
+            &project.workspace,
+            &language.language,
+            slide,
+            project.manifest.timing.media_alignment,
+        )?;
         if cached_file_exists(&segment_path)? {
             segment_cache_hits += 1;
         } else {
@@ -185,6 +197,7 @@ fn render_language<C: CommandRunner>(
                 &slide.asset_path,
                 slide.audio.path(),
                 &segment_path,
+                project.manifest.timing.media_alignment,
             )?;
             rendered_segments += 1;
         }
@@ -224,14 +237,19 @@ fn render_segment<C: CommandRunner>(
     asset_path: &Path,
     audio_path: &Path,
     output_path: &Path,
+    media_alignment: MediaAlignment,
 ) -> Result<(), EngineError> {
     match renderable_asset_kind(asset_path) {
         Some(RenderableAssetKind::Image) => {
             render_image_segment(command_runner, asset_path, audio_path, output_path)
         }
-        Some(RenderableAssetKind::Video) => {
-            render_video_segment(command_runner, asset_path, audio_path, output_path)
-        }
+        Some(RenderableAssetKind::Video) => render_video_segment(
+            command_runner,
+            asset_path,
+            audio_path,
+            output_path,
+            media_alignment,
+        ),
         None if is_pdf_asset(asset_path) => Err(EngineError::UnsupportedRender(format!(
             "PDF assets must be expanded during `rscreator sync` before rendering: `{}`",
             asset_path.display()
@@ -294,6 +312,7 @@ fn render_video_segment<C: CommandRunner>(
     video_path: &Path,
     audio_path: &Path,
     output_path: &Path,
+    media_alignment: MediaAlignment,
 ) -> Result<(), EngineError> {
     let parent = output_path.parent().ok_or_else(|| {
         EngineError::UnsupportedRender(format!(
@@ -309,31 +328,53 @@ fn render_video_segment<C: CommandRunner>(
     let scale_filter = format!(
         "scale={DEFAULT_WIDTH}:{DEFAULT_HEIGHT}:force_original_aspect_ratio=decrease,pad={DEFAULT_WIDTH}:{DEFAULT_HEIGHT}:(ow-iw)/2:(oh-ih)/2,setsar=1"
     );
-    let args = vec![
-        "-y".to_owned(),
-        "-stream_loop".to_owned(),
-        "-1".to_owned(),
-        "-i".to_owned(),
-        video_path.display().to_string(),
-        "-i".to_owned(),
-        audio_path.display().to_string(),
-        "-vf".to_owned(),
-        scale_filter,
-        "-map".to_owned(),
-        "0:v:0".to_owned(),
-        "-map".to_owned(),
-        "1:a:0".to_owned(),
-        "-c:v".to_owned(),
-        "libx264".to_owned(),
-        "-c:a".to_owned(),
-        "aac".to_owned(),
-        "-b:a".to_owned(),
-        "192k".to_owned(),
-        "-pix_fmt".to_owned(),
-        "yuv420p".to_owned(),
-        "-shortest".to_owned(),
-        output_path.display().to_string(),
-    ];
+    let video_info = probe_video_info(command_runner, video_path)?;
+    let target_duration = match media_alignment {
+        MediaAlignment::Video => video_info.duration_seconds,
+        MediaAlignment::Slide => probe_media_duration(command_runner, audio_path)?,
+    };
+
+    let mut args = vec!["-y".to_owned()];
+    if media_alignment == MediaAlignment::Slide {
+        args.push("-stream_loop".to_owned());
+        args.push("-1".to_owned());
+    }
+    args.push("-i".to_owned());
+    args.push(video_path.display().to_string());
+    args.push("-i".to_owned());
+    args.push(audio_path.display().to_string());
+
+    let mut filters = vec![format!("[0:v]{scale_filter}[v]")];
+    let mut audio_map = "1:a:0".to_owned();
+
+    if video_info.has_embedded_audio {
+        let duration_mode = match media_alignment {
+            MediaAlignment::Video => "first",
+            MediaAlignment::Slide => "shortest",
+        };
+        filters.push(format!(
+            "[0:a:0][1:a:0]amix=inputs=2:duration={duration_mode}:dropout_transition=0[a]"
+        ));
+        audio_map = "[a]".to_owned();
+    }
+
+    args.push("-filter_complex".to_owned());
+    args.push(filters.join(";"));
+    args.push("-map".to_owned());
+    args.push("[v]".to_owned());
+    args.push("-map".to_owned());
+    args.push(audio_map);
+    args.push("-c:v".to_owned());
+    args.push("libx264".to_owned());
+    args.push("-c:a".to_owned());
+    args.push("aac".to_owned());
+    args.push("-b:a".to_owned());
+    args.push("192k".to_owned());
+    args.push("-pix_fmt".to_owned());
+    args.push("yuv420p".to_owned());
+    args.push("-t".to_owned());
+    args.push(format!("{target_duration:.2}"));
+    args.push(output_path.display().to_string());
     command_runner.run("ffmpeg", &args)
 }
 
@@ -390,9 +431,10 @@ fn segment_cache_path(
     workspace: &rscreator_core::WorkspacePaths,
     language: &LanguageTag,
     slide: &crate::ResolvedSlideNarration,
+    media_alignment: MediaAlignment,
 ) -> Result<PathBuf, EngineError> {
     let mut hasher = Hasher::new();
-    hasher.update(b"segment-v1");
+    hasher.update(b"segment-v2");
     hasher.update(
         &fs::read(&slide.asset_path).map_err(|source| EngineError::ReadCacheFile {
             path: slide.asset_path.clone(),
@@ -407,6 +449,12 @@ fn segment_cache_path(
     );
     if let Some(text) = slide.text.text() {
         hasher.update(text.as_bytes());
+    }
+    if matches!(
+        renderable_asset_kind(&slide.asset_path),
+        Some(RenderableAssetKind::Video)
+    ) {
+        hasher.update(media_alignment.as_str().as_bytes());
     }
     let hash = hasher.finalize().to_hex().to_string();
     Ok(workspace
@@ -435,6 +483,100 @@ fn render_cache_path(
         .render_cache_dir()
         .join(language.as_str())
         .join(format!("{hash}.mp4")))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct VideoInfo {
+    duration_seconds: f64,
+    has_embedded_audio: bool,
+}
+
+fn probe_video_info<C: CommandRunner>(
+    command_runner: &C,
+    video_path: &Path,
+) -> Result<VideoInfo, EngineError> {
+    Ok(VideoInfo {
+        duration_seconds: probe_media_duration(command_runner, video_path)?,
+        has_embedded_audio: probe_has_audio_stream(command_runner, video_path)?,
+    })
+}
+
+fn probe_media_duration<C: CommandRunner>(
+    command_runner: &C,
+    media_path: &Path,
+) -> Result<f64, EngineError> {
+    let output = capture_success(
+        command_runner,
+        "ffprobe",
+        &[
+            "-v".to_owned(),
+            "error".to_owned(),
+            "-show_entries".to_owned(),
+            "format=duration".to_owned(),
+            "-of".to_owned(),
+            "default=noprint_wrappers=1:nokey=1".to_owned(),
+            media_path.display().to_string(),
+        ],
+    )?;
+    let duration = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    let seconds = duration.parse::<f64>().map_err(|_| {
+        EngineError::UnsupportedRender(format!(
+            "failed to parse ffprobe duration for `{}` from `{duration}`",
+            media_path.display()
+        ))
+    })?;
+    if !seconds.is_finite() || seconds <= 0.0 {
+        return Err(EngineError::UnsupportedRender(format!(
+            "ffprobe reported a non-positive duration for `{}`",
+            media_path.display()
+        )));
+    }
+    Ok(seconds)
+}
+
+fn probe_has_audio_stream<C: CommandRunner>(
+    command_runner: &C,
+    media_path: &Path,
+) -> Result<bool, EngineError> {
+    let output = capture_success(
+        command_runner,
+        "ffprobe",
+        &[
+            "-v".to_owned(),
+            "error".to_owned(),
+            "-show_entries".to_owned(),
+            "stream=codec_type".to_owned(),
+            "-of".to_owned(),
+            "default=noprint_wrappers=1:nokey=1".to_owned(),
+            media_path.display().to_string(),
+        ],
+    )?;
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .any(|line| line.trim() == "audio"))
+}
+
+fn capture_success<C: CommandRunner>(
+    command_runner: &C,
+    program: &str,
+    args: &[String],
+) -> Result<CommandOutput, EngineError> {
+    let output = command_runner.capture(program, args)?;
+    if output.success {
+        return Ok(output);
+    }
+
+    Err(command_failure(program, &output))
+}
+
+fn command_failure(program: &str, output: &CommandOutput) -> EngineError {
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    let message = if !stderr.is_empty() { stderr } else { stdout };
+    EngineError::CommandFailed {
+        program: program.to_owned(),
+        message,
+    }
 }
 
 fn cached_file_exists(path: &Path) -> Result<bool, EngineError> {
@@ -538,13 +680,13 @@ mod tests {
 
     use tempfile::tempdir;
 
-    use rscreator_core::{LanguageTag, ProjectManifest};
+    use rscreator_core::{LanguageTag, MediaAlignment, ProjectManifest};
 
     use crate::{
         ProjectRepository, SpeechRequest, SpeechSynthesizer, TranslationRequest, Translator,
     };
 
-    use super::{CommandRunner, EngineError, RenderRequest, render_with_store};
+    use super::{CommandOutput, CommandRunner, EngineError, RenderRequest, render_with_store};
 
     #[derive(Default)]
     struct NoopTranslator;
@@ -589,6 +731,32 @@ mod tests {
                 fs::write(output_path, "video").expect("write mock output");
             }
             Ok(())
+        }
+
+        fn capture(&self, program: &str, args: &[String]) -> Result<CommandOutput, EngineError> {
+            self.calls
+                .lock()
+                .expect("lock calls")
+                .push((program.to_owned(), args.to_vec()));
+
+            let last_arg = args.last().cloned().unwrap_or_default();
+            let stdout = if args.iter().any(|arg| arg == "format=duration") {
+                if last_arg.ends_with(".wav") {
+                    b"9.50\n".to_vec()
+                } else {
+                    b"4.20\n".to_vec()
+                }
+            } else if args.iter().any(|arg| arg == "stream=codec_type") {
+                b"video\naudio\n".to_vec()
+            } else {
+                Vec::new()
+            };
+
+            Ok(CommandOutput {
+                stdout,
+                stderr: Vec::new(),
+                success: true,
+            })
         }
     }
 
@@ -723,15 +891,89 @@ mod tests {
 
         let calls = command_runner.calls.lock().expect("lock calls");
         assert_eq!(summary.rendered_segments, 1);
-        assert_eq!(calls.len(), 1);
-        assert_eq!(calls[0].0, "ffmpeg");
-        assert!(calls[0].1.starts_with(&[
+        let ffmpeg_call = calls
+            .iter()
+            .find(|(program, _)| program == "ffmpeg")
+            .expect("ffmpeg call should be recorded");
+        assert_eq!(ffmpeg_call.0, "ffmpeg");
+        assert!(ffmpeg_call.1.starts_with(&[
+            "-y".to_owned(),
+            "-i".to_owned(),
+            slides_dir.join("clip.mp4").display().to_string(),
+        ]));
+        assert!(ffmpeg_call.1.contains(&"-t".to_owned()));
+        assert!(ffmpeg_call.1.contains(&"4.20".to_owned()));
+        assert!(
+            ffmpeg_call
+                .1
+                .iter()
+                .any(|arg| arg.contains("amix=inputs=2:duration=first:dropout_transition=0[a]"))
+        );
+    }
+
+    #[test]
+    fn render_can_align_video_to_narration_duration() {
+        let temp_dir = tempdir().expect("create tempdir");
+        ProjectRepository::initialize(temp_dir.path(), "Demo").expect("initialize project");
+        let slides_dir = temp_dir.path().join("assets/slides");
+        fs::write(slides_dir.join("clip.mp4"), "video").expect("write video");
+        fs::write(slides_dir.join("clip.wav"), "audio").expect("write audio");
+
+        let mut manifest = ProjectManifest::starter("Demo");
+        manifest.timing.media_alignment = MediaAlignment::Slide;
+        manifest.slides = vec![rscreator_core::SlideSpec {
+            id: rscreator_core::SlideId::new("clip").expect("valid slide id"),
+            asset: rscreator_core::AssetRef {
+                id: rscreator_core::AssetId::new("clip-asset").expect("valid asset id"),
+                kind: rscreator_core::AssetKind::Video,
+                path: "assets/slides/clip.mp4".to_owned(),
+            },
+            narration: rscreator_core::SlideNarration {
+                audio_overrides: [(
+                    LanguageTag::new("en").expect("valid language"),
+                    "assets/slides/clip.wav".to_owned(),
+                )]
+                .into_iter()
+                .collect(),
+                ..rscreator_core::SlideNarration::default()
+            },
+        }];
+        ProjectRepository::save_manifest(
+            &rscreator_core::WorkspacePaths::new(temp_dir.path()),
+            &manifest,
+        )
+        .expect("save manifest");
+
+        let command_runner = MockCommandRunner::default();
+        let summary = render_with_store(
+            &ProjectRepository,
+            &RenderRequest::new(temp_dir.path()),
+            &NoopTranslator,
+            &NoopSpeechSynthesizer,
+            &command_runner,
+        )
+        .expect("render should succeed");
+
+        let calls = command_runner.calls.lock().expect("lock calls");
+        assert_eq!(summary.rendered_segments, 1);
+        let ffmpeg_call = calls
+            .iter()
+            .find(|(program, _)| program == "ffmpeg")
+            .expect("ffmpeg call should be recorded");
+        assert!(ffmpeg_call.1.starts_with(&[
             "-y".to_owned(),
             "-stream_loop".to_owned(),
             "-1".to_owned(),
             "-i".to_owned(),
             slides_dir.join("clip.mp4").display().to_string(),
         ]));
+        assert!(ffmpeg_call.1.contains(&"9.50".to_owned()));
+        assert!(
+            ffmpeg_call
+                .1
+                .iter()
+                .any(|arg| arg.contains("amix=inputs=2:duration=shortest:dropout_transition=0[a]"))
+        );
     }
 
     #[test]

@@ -18,6 +18,7 @@ pub use openai::OpenAiProvider;
 pub use planner::{Engine, PlanRequest};
 pub use project::{LoadedProject, ProjectRepository, ProjectStore};
 pub use render::{
-    CommandRunner, LanguageRenderOutput, RenderRequest, RenderSummary, SystemCommandRunner,
+    CommandOutput, CommandRunner, LanguageRenderOutput, RenderRequest, RenderSummary,
+    SystemCommandRunner,
 };
 pub use sidecar::{SidecarSyncRequest, SidecarSyncSummary};

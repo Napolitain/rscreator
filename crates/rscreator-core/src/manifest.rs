@@ -19,6 +19,8 @@ pub struct ProjectManifest {
     #[serde(default)]
     pub output: OutputConfig,
     #[serde(default)]
+    pub timing: TimingConfig,
+    #[serde(default)]
     pub openai: OpenAiConfig,
     #[serde(default)]
     pub slides: Vec<SlideSpec>,
@@ -42,6 +44,7 @@ impl ProjectManifest {
                 languages: vec![input_language],
                 ..OutputConfig::default()
             },
+            timing: TimingConfig::default(),
             openai: OpenAiConfig::default(),
             slides: Vec::new(),
         }
@@ -277,6 +280,38 @@ impl Default for OutputConfig {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct TimingConfig {
+    #[serde(default)]
+    pub media_alignment: MediaAlignment,
+}
+
+impl Default for TimingConfig {
+    fn default() -> Self {
+        Self {
+            media_alignment: MediaAlignment::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum MediaAlignment {
+    #[default]
+    Video,
+    Slide,
+}
+
+impl MediaAlignment {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Video => "video",
+            Self::Slide => "slide",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum OutputFormat {
@@ -496,8 +531,8 @@ mod tests {
     use crate::{AssetId, LanguageTag, SlideId};
 
     use super::{
-        AssetKind, AssetRef, ProjectManifest, SlideNarration, SlideSpec, SpeechSpeed,
-        TtsLanguageConfig,
+        AssetKind, AssetRef, MediaAlignment, ProjectManifest, SlideNarration, SlideSpec,
+        SpeechSpeed, TtsLanguageConfig,
     };
 
     fn make_slide(index: usize) -> SlideSpec {
@@ -517,6 +552,14 @@ mod tests {
         ProjectManifest::starter("Demo")
             .validate()
             .expect("starter manifest should be valid");
+    }
+
+    #[test]
+    fn starter_manifest_defaults_video_media_alignment() {
+        assert_eq!(
+            ProjectManifest::starter("Demo").timing.media_alignment,
+            MediaAlignment::Video
+        );
     }
 
     #[test]
