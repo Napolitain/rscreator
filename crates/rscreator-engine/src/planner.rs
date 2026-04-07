@@ -11,6 +11,7 @@ use crate::{
         NarrationRequest, NarrationResolution, SpeechSynthesizer, Translator,
         resolve_narration_with_store,
     },
+    render::{CommandRunner, RenderRequest, RenderSummary, render_with_store},
     sidecar::{SidecarSyncRequest, SidecarSyncSummary, sync_sidecars_with_store},
 };
 
@@ -82,6 +83,27 @@ where
         U: SpeechSynthesizer,
     {
         resolve_narration_with_store(&self.store, &request, translator, synthesizer)
+    }
+
+    pub fn render<T, U, C>(
+        &self,
+        request: RenderRequest,
+        translator: &T,
+        synthesizer: &U,
+        command_runner: &C,
+    ) -> Result<RenderSummary, EngineError>
+    where
+        T: Translator,
+        U: SpeechSynthesizer,
+        C: CommandRunner,
+    {
+        render_with_store(
+            &self.store,
+            &request,
+            translator,
+            synthesizer,
+            command_runner,
+        )
     }
 
     pub fn spawn_plan_job(&self, request: PlanRequest) -> RenderJob {

@@ -3,6 +3,7 @@ mod job;
 mod narration;
 mod planner;
 mod project;
+mod render;
 mod sidecar;
 
 pub use error::EngineError;
@@ -14,4 +15,7 @@ pub use narration::{
 };
 pub use planner::{Engine, PlanRequest};
 pub use project::{LoadedProject, ProjectRepository, ProjectStore};
+pub use render::{
+    CommandRunner, LanguageRenderOutput, RenderRequest, RenderSummary, SystemCommandRunner,
+};
 pub use sidecar::{SidecarSyncRequest, SidecarSyncSummary};

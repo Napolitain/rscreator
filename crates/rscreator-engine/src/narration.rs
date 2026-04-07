@@ -105,7 +105,7 @@ pub enum ResolvedText {
 }
 
 impl ResolvedText {
-    fn text(&self) -> Option<&str> {
+    pub(crate) fn text(&self) -> Option<&str> {
         match self {
             Self::None => None,
             Self::Source { text } | Self::Override { text } | Self::Translated { text, .. } => {
@@ -137,7 +137,7 @@ where
     resolve_narration_for_project(&project, translator, synthesizer)
 }
 
-fn resolve_narration_for_project<T, U>(
+pub(crate) fn resolve_narration_for_project<T, U>(
     project: &LoadedProject,
     translator: &T,
     synthesizer: &U,

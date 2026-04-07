@@ -47,6 +47,10 @@ pub enum EngineError {
     WriteCacheFile { path: PathBuf, source: io::Error },
     #[error("{kind} provider failed: {message}")]
     Provider { kind: &'static str, message: String },
+    #[error("unsupported render configuration: {0}")]
+    UnsupportedRender(String),
+    #[error("command `{program}` failed: {message}")]
+    CommandFailed { program: String, message: String },
     #[error("background job failed: {0}")]
     Join(String),
     #[error("job cancelled")]
