@@ -176,18 +176,11 @@ fn render_language<C: CommandRunner>(
     let mut segment_paths = Vec::with_capacity(language.slides.len());
 
     for slide in &language.slides {
-        if !is_supported_image(&slide.asset_path) {
-            return Err(EngineError::UnsupportedRender(format!(
-                "only image slides are currently renderable, found `{}`",
-                slide.asset_path.display()
-            )));
-        }
-
         let segment_path = segment_cache_path(&project.workspace, &language.language, slide)?;
         if cached_file_exists(&segment_path)? {
             segment_cache_hits += 1;
         } else {
-            render_image_segment(
+            render_segment(
                 command_runner,
                 &slide.asset_path,
                 slide.audio.path(),
@@ -226,6 +219,26 @@ fn render_language<C: CommandRunner>(
     })
 }
 
+fn render_segment<C: CommandRunner>(
+    command_runner: &C,
+    asset_path: &Path,
+    audio_path: &Path,
+    output_path: &Path,
+) -> Result<(), EngineError> {
+    match renderable_asset_kind(asset_path) {
+        Some(RenderableAssetKind::Image) => {
+            render_image_segment(command_runner, asset_path, audio_path, output_path)
+        }
+        Some(RenderableAssetKind::Video) => {
+            render_video_segment(command_runner, asset_path, audio_path, output_path)
+        }
+        None => Err(EngineError::UnsupportedRender(format!(
+            "unsupported renderable asset `{}`; only image and video slides are currently supported",
+            asset_path.display()
+        ))),
+    }
+}
+
 fn render_image_segment<C: CommandRunner>(
     command_runner: &C,
     image_path: &Path,
@@ -260,6 +273,54 @@ fn render_image_segment<C: CommandRunner>(
         "libx264".to_owned(),
         "-tune".to_owned(),
         "stillimage".to_owned(),
+        "-c:a".to_owned(),
+        "aac".to_owned(),
+        "-b:a".to_owned(),
+        "192k".to_owned(),
+        "-pix_fmt".to_owned(),
+        "yuv420p".to_owned(),
+        "-shortest".to_owned(),
+        output_path.display().to_string(),
+    ];
+    command_runner.run("ffmpeg", &args)
+}
+
+fn render_video_segment<C: CommandRunner>(
+    command_runner: &C,
+    video_path: &Path,
+    audio_path: &Path,
+    output_path: &Path,
+) -> Result<(), EngineError> {
+    let parent = output_path.parent().ok_or_else(|| {
+        EngineError::UnsupportedRender(format!(
+            "segment path `{}` has no parent",
+            output_path.display()
+        ))
+    })?;
+    fs::create_dir_all(parent).map_err(|source| EngineError::CreateCacheDirectory {
+        path: parent.to_path_buf(),
+        source,
+    })?;
+
+    let scale_filter = format!(
+        "scale={DEFAULT_WIDTH}:{DEFAULT_HEIGHT}:force_original_aspect_ratio=decrease,pad={DEFAULT_WIDTH}:{DEFAULT_HEIGHT}:(ow-iw)/2:(oh-ih)/2,setsar=1"
+    );
+    let args = vec![
+        "-y".to_owned(),
+        "-stream_loop".to_owned(),
+        "-1".to_owned(),
+        "-i".to_owned(),
+        video_path.display().to_string(),
+        "-i".to_owned(),
+        audio_path.display().to_string(),
+        "-vf".to_owned(),
+        scale_filter,
+        "-map".to_owned(),
+        "0:v:0".to_owned(),
+        "-map".to_owned(),
+        "1:a:0".to_owned(),
+        "-c:v".to_owned(),
+        "libx264".to_owned(),
         "-c:a".to_owned(),
         "aac".to_owned(),
         "-b:a".to_owned(),
@@ -411,6 +472,35 @@ fn is_supported_image(path: &Path) -> bool {
             .map(|extension| extension.to_ascii_lowercase()),
         Some(extension) if extension == "png" || extension == "jpg" || extension == "jpeg"
     )
+}
+
+fn is_supported_video(path: &Path) -> bool {
+    matches!(
+        path.extension()
+            .and_then(|extension| extension.to_str())
+            .map(|extension| extension.to_ascii_lowercase()),
+        Some(extension)
+            if extension == "mp4"
+                || extension == "mov"
+                || extension == "mkv"
+                || extension == "webm"
+    )
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RenderableAssetKind {
+    Image,
+    Video,
+}
+
+fn renderable_asset_kind(path: &Path) -> Option<RenderableAssetKind> {
+    if is_supported_image(path) {
+        Some(RenderableAssetKind::Image)
+    } else if is_supported_video(path) {
+        Some(RenderableAssetKind::Video)
+    } else {
+        None
+    }
 }
 
 fn escape_concat_path(path: &Path) -> String {
@@ -577,7 +667,7 @@ mod tests {
     }
 
     #[test]
-    fn render_rejects_non_image_assets_for_now() {
+    fn render_supports_video_assets() {
         let temp_dir = tempdir().expect("create tempdir");
         ProjectRepository::initialize(temp_dir.path(), "Demo").expect("initialize project");
         let slides_dir = temp_dir.path().join("assets/slides");
@@ -608,6 +698,61 @@ mod tests {
         )
         .expect("save manifest");
 
+        let command_runner = MockCommandRunner::default();
+        let summary = render_with_store(
+            &ProjectRepository,
+            &RenderRequest::new(temp_dir.path()),
+            &NoopTranslator,
+            &NoopSpeechSynthesizer,
+            &command_runner,
+        )
+        .expect("render should succeed");
+
+        let calls = command_runner.calls.lock().expect("lock calls");
+        assert_eq!(summary.rendered_segments, 1);
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "ffmpeg");
+        assert!(calls[0].1.starts_with(&[
+            "-y".to_owned(),
+            "-stream_loop".to_owned(),
+            "-1".to_owned(),
+            "-i".to_owned(),
+            slides_dir.join("clip.mp4").display().to_string(),
+        ]));
+    }
+
+    #[test]
+    fn render_rejects_pdf_assets_for_now() {
+        let temp_dir = tempdir().expect("create tempdir");
+        ProjectRepository::initialize(temp_dir.path(), "Demo").expect("initialize project");
+        let slides_dir = temp_dir.path().join("assets/slides");
+        fs::write(slides_dir.join("doc.pdf"), "pdf").expect("write pdf");
+        fs::write(slides_dir.join("doc.wav"), "audio").expect("write audio");
+
+        let mut manifest = ProjectManifest::starter("Demo");
+        manifest.slides = vec![rscreator_core::SlideSpec {
+            id: rscreator_core::SlideId::new("doc").expect("valid slide id"),
+            asset: rscreator_core::AssetRef {
+                id: rscreator_core::AssetId::new("doc-asset").expect("valid asset id"),
+                kind: rscreator_core::AssetKind::Pdf,
+                path: "assets/slides/doc.pdf".to_owned(),
+            },
+            narration: rscreator_core::SlideNarration {
+                audio_overrides: [(
+                    LanguageTag::new("en").expect("valid language"),
+                    "assets/slides/doc.wav".to_owned(),
+                )]
+                .into_iter()
+                .collect(),
+                ..rscreator_core::SlideNarration::default()
+            },
+        }];
+        ProjectRepository::save_manifest(
+            &rscreator_core::WorkspacePaths::new(temp_dir.path()),
+            &manifest,
+        )
+        .expect("save manifest");
+
         let error = render_with_store(
             &ProjectRepository,
             &RenderRequest::new(temp_dir.path()),
@@ -620,7 +765,7 @@ mod tests {
         assert!(
             error
                 .to_string()
-                .contains("only image slides are currently renderable")
+                .contains("only image and video slides are currently supported")
         );
     }
 }
