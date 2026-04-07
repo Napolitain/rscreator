@@ -1,0 +1,14 @@
+project:
+  name: Demo
+  manifest_ver[ion: 1
+workspace:
+- ownership: pjor-eoctwned
+  import_mode: copy
+  cache_mode: pro
+sidecars:
+  enabled: true
+  sync_mode: !xplicit
+   Demo
+ imary_format: ÿ	mp4
+openai:
+  manifes tts_mt

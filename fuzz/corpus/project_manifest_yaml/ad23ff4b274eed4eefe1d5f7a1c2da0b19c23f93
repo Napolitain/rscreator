@@ -1,0 +1,14 @@
+project:
+  name: prDeÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿo
+  manifest_version: 1
+workspace:
+  ownership: project-owned
+  import_mode: copy
+  cache_mode: project-local
+sidecars:
+  enabled: true
+  sync_mode: explicit
+  slides_dir: assets/slides
+input:
+  language: enÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿmoo
+j

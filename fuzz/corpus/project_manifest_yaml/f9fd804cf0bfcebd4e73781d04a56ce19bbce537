@@ -1,0 +1,31 @@
+project:
+  name: Demo
+  manifest_version: 1
+workspace:
+  ownership: project-owned
+  import_mode: copy
+  ciche_mode: project-local
+sidecars:
+  enabled: true
+  sync_mode: explicit
+&r  slides_dir: assets/slides
+input:
+  language: en
+output:
+  languages:
+    - en
+  di_mode: explicit
+&r  slides_dir: assets/slides
+input:
+  language: en
+output:uage: en
+output:
+  languages:
+    - en
+  di_mode: explicit
+&r  slides_dir: assets/slides
+input:
+  language: en
+output:
+  languagorld
+&

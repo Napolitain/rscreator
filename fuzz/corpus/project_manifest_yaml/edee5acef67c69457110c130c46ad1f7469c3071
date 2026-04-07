@@ -1,0 +1,11 @@
+project:
+  name: Demo
+  manifest_version: 1
+workspace:
+  ownership: project-owned
+  import_mode: copy
+  cache_mode: project-local
+sidecars:
+  enabdel: true
+  sync_mode: mmmmmmmmmmmmmmmmmmmm0000000000SSSSSSSSSirectory: out
+ proa

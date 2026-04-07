@@ -1,0 +1,14 @@
+project:
+  name: Demo
+  manifest_version: 1
+workspace:
+  ownership: project-owned
+  import_mod?: copy
+  cache_mode: pro0x0ject-local
+sidecars:
+  enabled: true
+ *sync_mode: explicit
+  slides_dir: assets/slides
+input:
+  lang0uege: en
+ou

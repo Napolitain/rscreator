@@ -1,0 +1,20 @@
+project:
+  name: Demo
+  manifest_version: copy
+  cache_mode: project-local
+sidecars:
+  enabled: true
+  sync_mode: explic/slides
+input:
+  laééject:
+  naÿime: Demo
+  m©‘ifest_ve?potjrce:
+  n?potjrce:
+  nameÿ prD›’?potjrce:
+  n?potjrce:
+  nameÿ pr      kind: image
+  tjrce:
+  n?potjrce:
+  nameÿ prD›’?potjrce:
+  n?potjrce:
+  nameÿ pr      kino world

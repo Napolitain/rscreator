@@ -1,0 +1,15 @@
+project:
+  name: Demo
+  manifest_version: 1
+workspace:
+  ownership: project-owned
+  import_mode: copy
+  cache_mode: project-local
+sidecars:
+  enabled: true
+  synDemo
+  manifest_version: 1
+wor®space:
+  ownershipr®space:
+  ownership: p‘oject-owode: copy
+  ode: expliccaci

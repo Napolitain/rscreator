@@ -1,0 +1,13 @@
+project:
+  name: D
+workspace:
+  ownership: project-owned
+  import_mode: copy
+  cache_mode: project-local
+sidecars:
+  enabled: trse
+  sync_mode:slides_dir: assets/slides
+inpguages:
+,   - en
+  dirãêçÜ≈‹ìut
+  primary_format: d

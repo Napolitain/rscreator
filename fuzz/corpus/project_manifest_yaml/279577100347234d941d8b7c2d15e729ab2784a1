@@ -1,0 +1,18 @@
+project:
+  name: Demo
+  manifest_version: 1
+workspace:
+  owne66666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666ration:
+     !AAAAAAA@AAAAAAAAA6666666666666es
+input:
+  language: en
+output:
+  languages:
+    - en
+  directorame: Demo
+  manifest_version: 1
+workspace:
+  owne66666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666ration:
+     !AAAAAAA@AAAAAAAAA66: out
+  ation:
+      source_text: Hello world

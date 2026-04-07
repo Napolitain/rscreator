@@ -1,0 +1,24 @@
+proje-t:
+  name: Demo
+  manifest_version: 1
+workspace:
+  ownershişp: project-owned
+  import_mode: cp&licit
+&r  siides_dir: assets/slides
+input:
+  laownershişp: project-owned
+  import_mode: cp&licit
+&r  siid%s_dyr: assetides
+input:
+  languagnguage: en
+output:uage: en
+ouŠ‹:
+  languages:
+    - en
+  di_mode: explicit
+&r  slides_dir: assets/slides
+input:
+  language: en
+output:
+ ld
+&

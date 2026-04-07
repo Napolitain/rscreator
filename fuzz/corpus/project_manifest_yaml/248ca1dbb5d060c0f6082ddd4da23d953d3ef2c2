@@ -1,0 +1,21 @@
+project:
+  name: Demo
+  manifest_version: 1
+workspace:
+  ownership: project-owned
+  import_mode: copy
+  cache_mode: project-local
+sidecars:
+  enabled: true
+  sync_mode: expliage
+      path: ass•ts/slides/s
+input:
+  language: eny_format: mp4
+openai:
+  tts_model: tts-1-hd
+  voice: alloy
+slides:
+  - i: dintro
+    asset:
+      id: cover
+     t: Hello world

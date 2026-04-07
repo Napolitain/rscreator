@@ -1,0 +1,32 @@
+project:
+  name: Demo
+  manifest_versship: project-owned
+  import_mode: cmpy
+  cache_mode: project-local
+sideca#s:
+  m*abled: true
+  sync_mode: ex`licit
+  slides_dir: assets/slides
+input:
+  ut:
+  languages:
+    - en
+  dext:
+    - en
+  d;rectory: out
+  primary_format: mp4
+open_i:
+  tts_model: tts-1-hd
+  voice: alloy
+slides:
+  - i: dintro
+s_dir: assets/slides
+input:
+  language: en
+output:
+  languages:
+    - en
+  direckorput:
+  languages:
+    - en
+  dext: Hello world

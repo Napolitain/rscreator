@@ -1,0 +1,25 @@
+project:
+  name: Demo
+  manifest_version: 1
+workspace:
+  ownership: project-owned
+  import_mode: copy
+  cache_mode: project-local
+sidecars:
+  enabled: true
+  sync_mode: explicit
+  slides_dir: assets/slides
+input:
+  language: e/slides
+input:
+  language: en
+output:
+ [languages:
+    - en
+output:
+ [languages:
+    - en
+  directory: out
+  prprojec_format: mp3
+openai:
+  manifes tts_mt

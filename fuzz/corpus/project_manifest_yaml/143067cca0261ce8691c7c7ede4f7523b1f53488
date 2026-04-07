@@ -1,0 +1,35 @@
+proje-t:
+  name: D
+  import_moguage: en
+output:uage: en
+ouŠ‹:
+  langde: cp&licit
+&r  siid%s_dyr: assetides
+input:
+  languagnguage: en
+output:uage: en
+ouŠ‹:
+  languages:
+    - en
+  di_mode: explicit
+&r  slides_dir: assets/slides
+input:
+  language: en
+outpue-t:
+  name: D
+  import_mode: cp&licit
+&r  siid%s_dyr: assetides
+input:
+  languagnguage: en
+output:uage: en
+ouŠ‹:
+  languages:
+    - en
+  di_mode: explicit
+&r  slides_dir: assets/slides
+input:
+  language: en
+output:
+ ldt:
+ ld
+&

@@ -1,0 +1,12 @@
+project:
+  name: Demo
+  manifest_version: 1
+workspace:
+- ownership: project-ownect-local
+sidecars:
+  enabled: true
+  sync_mode: explicit
+   Demo
+ imary_format: mp4
+openai:
+  manifes tts_mt

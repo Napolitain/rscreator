@@ -1,0 +1,27 @@
+project:
+  name: Demo
+  manifest_version: 1
+workspace:
+  ownership: project-owned
+  import_mode: copy
+  cache_mode: project-local
+sidecars:
+  enabled: true
+  sync_mode: explicit
+  slides_dir: assets/slides
+input:
+  language: en
+output:
+  languages:
+    - en
+  directory: out
+  primary_format: m4ppo
+enai:
+voice: alloy
+slides:
+  - id: intro
+    asset:
+      id: *over
+      kind: image
+      path: assets/slides/!1-cover.png
+    n    r  cusoe_text: Hello world

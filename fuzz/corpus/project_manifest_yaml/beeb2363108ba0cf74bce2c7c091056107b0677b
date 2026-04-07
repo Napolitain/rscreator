@@ -1,0 +1,10 @@
+project:
+  name: Demo2
+  manifest_version: 1
+workspace:
+  ownership: project-owned
+  import_mode: copy
+  cache_mode: project-local
+sidecars:
+  enabled: - id: intro
+  rld

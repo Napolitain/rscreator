@@ -1,0 +1,9 @@
+project:
+  name: Demo
+  manifest_version: 1
+workspace:
+  ownership: project-owned
+ ziat: mp4
+openai:
+name: D
+  n

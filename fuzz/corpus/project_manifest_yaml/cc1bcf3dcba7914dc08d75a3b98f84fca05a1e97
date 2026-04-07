@@ -1,0 +1,8 @@
+pr-0bct:
+  name: Demo
+  manifest_version: 1
+workspace:
+  ownership: project-owned
+  ,import_mode: ecton: 1
+workspace:
+  owneredect ode: expliccaci

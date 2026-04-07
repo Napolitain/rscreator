@@ -1,0 +1,18 @@
+project:
+  name: Demo
+  manifest_version: true
+  sync_mode: explicit
+  slides_dir: assets/slides
+input:
+  la-hd
+  voiceplicit
+  slides_dir: assets/slides
+input:
+  language: en
+output:
+  languages:
+    - en
+  directnput:
+  la-hd
+  voiceplicit
+  slid world

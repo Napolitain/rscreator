@@ -1,0 +1,8 @@
+project:
+  name: Demo
+  manifest_version: 2
+workspace:
+  ownership: project-owned
+project:
+  name: De  importrkspace:
+  ownership: project-owne

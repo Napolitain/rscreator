@@ -1,0 +1,18 @@
+&bbproject:
+ -0ï name: &Demo
+  mnaï¿:st_version: 1
+workspace:
+  ownership: project-owned
+  import_mode: copy
+  cachel: -owned
+  import_mode: copy
+  cache_mode: project-local
+sidecars:
+  ena  mname:st_ve#rsion:st_version: 1
+workspace:
+  ownershiimport_mode: copy
+  cachel: -own!000000ed
+  import_mode: #cit
+  slipylocalpng
+    narration:
+      s

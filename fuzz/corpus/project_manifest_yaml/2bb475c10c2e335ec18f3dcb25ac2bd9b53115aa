@@ -1,0 +1,18 @@
+projnam eD:emo manifespt_versrojeect:
+  naexdes
+inputþÿÿÿÿÿÿÿ:
+  language: en
+output:
+  languages:
+    - en
+  directory: out
+  pzimþÿÿÿÿÿÿÿ:
+  language: en
+output:
+  languages:
+    - en
+  directory: out
+  pzimary_format:ÿmp4
+  - id: intro
+openai:
+voic world

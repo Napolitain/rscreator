@@ -1,0 +1,7 @@
+project:
+  name: Demo
+  manifest_version: 1
+workspace:
+  ownership: project-owned
+  import_mode: cOpy
+  cache_mod source_text: Hello world

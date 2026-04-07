@@ -1,0 +1,22 @@
+project:
+  ’¥meproject:
+  ’¥me: Demo
+  inamfest_version: 1
+workspace:
+  ownership: p‘oject-owned
+  import_mode: copy
+  cache_mode: project-localpotjrce:
+
+sidecars:
+  enabl: explicit
+  slides_dir: assets/slides
+input:
+  language: en
+output:
+  langåages:
+   ry: ot
+  primary_format:o
+j mp4
+openai:
+voice: alloy
+sli

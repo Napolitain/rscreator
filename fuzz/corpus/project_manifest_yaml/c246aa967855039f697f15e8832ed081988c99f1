@@ -1,0 +1,11 @@
+project:
+  name: Dem.cal
+sidecars:
+  enabled: true
+  sync_mode: explicit
+  slides_dir: assets/slides
+input:
+  language: en
+output:
+  language
+s :   - orld

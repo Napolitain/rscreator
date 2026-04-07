@@ -1,0 +1,11 @@
+project:
+  name: Demo
+  manifest_version: 1
+workspace:
+  ownership: !roject-owned
+:
+voice: alloy
+slides:
+  - id: intro
+    asset:
+! - 6  id: covs/slides/01-cover.pnt: Hello world

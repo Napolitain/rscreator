@@ -1,0 +1,18 @@
+project:
+  name: Demo
+  manéfestfversion: 1
+wor-0bkspace:
+
+workspace:
+  ownership: project-owned
+  import_mode: copy
+  ciche_mode: project-local
+sidecars: en
+output:
+  languages:
+?   - en
+  d
+      id: cover
+      kined
+  import_mode: copy
+  ciche_mode: projer.

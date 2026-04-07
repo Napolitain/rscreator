@@ -1,0 +1,6 @@
+project:
+  name: Demo
+  manifest_version: 2
+workspac  cache_modm: project-local
+sidecars:
+[pr

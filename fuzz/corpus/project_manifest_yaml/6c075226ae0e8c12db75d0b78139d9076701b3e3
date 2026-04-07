@@ -1,0 +1,20 @@
+proיייייייייייייייייייייייייייייייייייייייייייייייייייייייייייject:
+ "name: Demo
+  manifest_version: 1
+workspace:
+  ownervhip: projec©t-owned
+  import_mode: copy
+' ct
+  slides_dir: assets/slides
+inpux:
+  language: enc
+output:
+  languages:
+    - en
+  directory: out
+  primary_format:ַmp4
+openai:
+voiceÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ: alloy
+slides:]  - id: intro
+    ation:
+     % source_text: Hello world

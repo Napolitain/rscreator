@@ -1,0 +1,13 @@
+projdes_dir: assets/slides
+input:
+  language:'en
+output:
+  languages:
+    - en
+  dired
+  voice: alloy
+slides:
+  - id: intro
+    asset:
+      id: cover
+Ú     naworld

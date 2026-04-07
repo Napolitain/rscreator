@@ -1,0 +1,34 @@
+use std::{io, path::PathBuf};
+
+use rscreator_core::CoreError;
+use thiserror::Error;
+
+#[derive(Debug, Error)]
+pub enum EngineError {
+    #[error(transparent)]
+    Core(#[from] CoreError),
+    #[error("project manifest already exists at {0}")]
+    ManifestAlreadyExists(PathBuf),
+    #[error("project manifest not found at {0}")]
+    ManifestNotFound(PathBuf),
+    #[error("failed to create workspace directory {path}: {source}")]
+    CreateDirectory { path: PathBuf, source: io::Error },
+    #[error("failed to read manifest {path}: {source}")]
+    ReadManifest { path: PathBuf, source: io::Error },
+    #[error("failed to parse manifest {path}: {source}")]
+    ParseManifest {
+        path: PathBuf,
+        source: serde_yaml::Error,
+    },
+    #[error("failed to serialize manifest {path}: {source}")]
+    SerializeManifest {
+        path: PathBuf,
+        source: serde_yaml::Error,
+    },
+    #[error("failed to write manifest {path}: {source}")]
+    WriteManifest { path: PathBuf, source: io::Error },
+    #[error("background job failed: {0}")]
+    Join(String),
+    #[error("job cancelled")]
+    Cancelled,
+}

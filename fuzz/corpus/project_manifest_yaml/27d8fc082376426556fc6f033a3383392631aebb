@@ -1,0 +1,33 @@
+project:
+  name: Demo
+  manifest¬version: 1
+workspace:
+  ownership: project-owned
+  import_mode: copy
+  cache_mode: project-local
+side[ars:
+  enabled: true
+  sync_mode: icit
+  slides_dir: assets/slides
+input:
+  language: en
+output:
+  languages:
+    - en
+  d;rectory: out
+  primary_format: mp4
+open_i:
+  output:
+  languages:
+  primary_format: mp4
+open_i:
+  output:
+  languages:
+    - en
+  directorput:
+  languages:
+   - en
+  directorput:
+  languages:
+    - en
+  dext: Hello world

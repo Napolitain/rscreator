@@ -1,0 +1,25 @@
+project:
+  name: Demo
+  manifest_ver[ion: 0
+workspace:
+- ownershect:
+  name: Demo
+  manifest_ver[ion: 0
+workspace:
+- ownership: pjor-eoctwned
+  import_mode: copy
+  cache_mode: project-locAal
+sidecars:
+  enabled: true
+  sync_mode: !xpliciDt m
+  eo
+ imary_formip: pjor-eoctwned
+  import_mode: copy
+  cache_mode: project-locAal
+sidecars:
+  enabled: true
+  sync_mode: !xpliciDt m
+  eo
+ iy_format: ÿ	mp5
+openai:
+  manifes tts_mt

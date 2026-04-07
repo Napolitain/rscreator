@@ -1,0 +1,7 @@
+!&r!prp+++++roject:
+  name: Demo
+  manifest_version: 1
+workspace:
+  ownership: !roject-owned
+ pÿ import_mode: copy
+  cache_mode: 

@@ -1,0 +1,17 @@
+project:
+  name: Demo
+  manifest_version: 1
+workspace:
+  ownership: project-owned
+  import_mode: copy
+  cache_mode: project-local
+sidecars:
+  enabled: true
+  sync_mode: explicit
+  slides_dir: {{ÿÿÿÿÿÿÿÿ{{'{0-0b0`ï0	ÿÿÿÿÿÿÿÿt{e:Êp0-0b0`ï0	ÿÿÿÿÿÿÿÿt{e:Êpro{{{{{{{{{{{{{{{{-0b{{{{{pe
+ ies:
+  - i: dintro
+s_dir: assets/slides
+input:
+  lanproject:
+  name: Dguage: e

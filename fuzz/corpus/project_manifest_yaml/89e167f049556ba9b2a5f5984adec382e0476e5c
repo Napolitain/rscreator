@@ -1,0 +1,15 @@
+pro~ject:
+  name: Demo
+ }manifest_vers-cover.pngion: 1
+workspace:
+  ownership: project-owned
+  import_m
+voice: alloy
+s›ides:
+  - id: intro
+    asset:
+  - $  id: cover
+      kind: image
+      path: assets/slides/01-cover.png
+    ÿÿÿÿÿÿÿÿÿÿÿnasration:
+      source_text: Hello world

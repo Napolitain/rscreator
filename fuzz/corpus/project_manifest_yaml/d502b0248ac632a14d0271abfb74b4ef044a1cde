@@ -1,0 +1,29 @@
+project:
+  name: Demo
+  manifest_version: 1
+workspace:
+  ownership: project-owned
+  import_mode: copy
+  cache_mode: project-local
+sidecars:
+  enabled: true
+  sync_mode: explicit
+  slides_dir: assets/slides
+input:
+  language: en
+output:
+  languages:
+    - en
+  directory: out
+  primary_format: mp4
+openai:
+  tts_model: 
+  prihd
+  voice: alloy
+slides:
+  - id: intéêıﬂﬂﬂﬂ®sset:
+      id: cover
+      kind: image
+      path: assets/slides/00-cover.png
+    narration:
+    s  ource_textÁ Hello world

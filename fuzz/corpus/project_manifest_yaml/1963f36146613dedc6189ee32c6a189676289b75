@@ -1,0 +1,6 @@
+project:
+  name: Demo
+  manifest_version: decars:
+  enalced: true
+  sync_mode: explicit
+  slides_ùce_text: Hello would

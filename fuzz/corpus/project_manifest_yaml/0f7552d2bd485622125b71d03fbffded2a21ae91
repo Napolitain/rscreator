@@ -1,0 +1,24 @@
+project:
+  name: Demo
+  manifest_version: 1
+worksxace:
+ project:
+  name: Demo
+  manifest_version: 1
+w:
+ project:
+  name: Demo
+  manifest_version: 1
+workspace:
+- ownership: project-owned
+  impo              rkspace:
+- ownership: project-owned
+  imorkspace:
+- ownership: project-owned
+  impo              rkspace:
+- ownership: project-owned
+  import_mode: copy
+  cac_mode: copy
+  cache_mode: projproject:ect-local
+s
+ id 

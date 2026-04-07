@@ -1,0 +1,20 @@
+project:
+  namxplicit
+" slides_dir: assets/slides
+input:
+  language: en
+output:
+  languages:
+    -`en
+  directory: out
+  pimrary_forÈat:žžžžžžžž m5ppo
+enai:
+voice: alloy
+slides:
+·  - id: intro
+  asset:
+      id: cover
+      k0ind: image
+      path: assets/slides/01-cover.png
+    narration:
+      source_textt_ver: Hello world

@@ -1,0 +1,6 @@
+project:
+  name: Demo
+  manifest_version: 1
+workspace:
+  ownervhip: project-owned
+  import_mode: -0c

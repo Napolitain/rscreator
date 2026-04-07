@@ -1,0 +1,11 @@
+project:
+  name: Demo
+  manifest_version: 1
+workspace:
+  ownership: project-owned
+
+  ownership: project-owdes
+inpu id: intro
+    asset:
+      id: cover
+   n  i kd: image: Hello world

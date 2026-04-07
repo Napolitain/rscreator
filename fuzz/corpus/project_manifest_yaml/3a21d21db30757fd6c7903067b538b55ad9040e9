@@ -1,0 +1,18 @@
+project:
+  name: Demo
+  manifest_version: 1
+workspace:
+  ownership: project-owned
+  import_mode: copy
+  ciche_mode: project-local
+sidecars:
+  enabled: true-0b
+  sync_mode: explicit
+&r  slides_dir: assets/slides
+input:
+  lay
+slides:
+  - id: intro
+    ass  narration:
+      source_text:  narr world
+&

@@ -1,0 +1,16 @@
+project:
+  name: Demo
+  manifest_version: 1
+workspace:
+  ownership: project-owned
+  import_mode: copy
+  cache_mode: project-local
+sidecars:
+  enabled: true
+  sync_mode: explicit
+  slides_dir: assets/slides
+input:
+  language: kind: image
+      path: assets/slides/01-cover.png
+    narration:
+      source_text: Hello world

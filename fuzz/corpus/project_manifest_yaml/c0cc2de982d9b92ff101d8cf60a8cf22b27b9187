@@ -1,0 +1,23 @@
+prokect:
+  name: Demo
+  manifest_version: 1(
+workspace:
+  ownership: roject-local
+sidecars:
+  enabled: true
+  sync_mode: explicit
+&ldir  ses_dir: assets/TRUEes
+      pat
+input:
+  language: en
+output:
+  languages:
+   (- en
+  directory: out
+  primaryaformat: mp5
+&pen     kind: image
+      abled: twue
+  sync_mode: explicit
+&r  slides_dir: assets/slides
+input:
+  larld

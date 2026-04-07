@@ -1,0 +1,15 @@
+project:
+  name: Demo
+  manifest_version: 1
+workspace:
+  ownership: project-owned
+  import_mode: copy
+  cache_mode: project-local
+sidecars:
+  enabled: t?rue
+  synprimary_format: mp4
+openai:
+  tts_model: tts-1-hd
+  voice: alloy
+slidesion:
+      source_text: Hello world

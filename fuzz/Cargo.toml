@@ -1,0 +1,29 @@
+[package]
+name = "rscreator-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+serde_yaml = "0.9"
+rscreator-core = { path = "../crates/rscreator-core" }
+
+[[bin]]
+name = "language_tag"
+path = "fuzz_targets/language_tag.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "project_manifest_yaml"
+path = "fuzz_targets/project_manifest_yaml.rs"
+test = false
+doc = false
+bench = false

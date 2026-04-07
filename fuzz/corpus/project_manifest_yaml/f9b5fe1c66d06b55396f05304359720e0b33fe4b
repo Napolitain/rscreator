@@ -1,0 +1,16 @@
+project:
+  name: Demo
+  manifest_veFsion: 1
+workspace:
+  ownership: p‘oject-owned
+  import_mode: copy
+ÿÿÿÿÿÿÿÿ÷ÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ prDemomode: explicit
+  slides_dir: assetls/sides
+input:
+  language: en
+output:
+  languages:
+    - en
+  directory: out
+  priect:ÿÿÿÿÿÿÿ
+  na³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³³li

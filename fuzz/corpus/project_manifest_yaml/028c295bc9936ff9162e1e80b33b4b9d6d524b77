@@ -1,0 +1,11 @@
+project:
+  name: Demo
+  manifest_version: 1
+workspace:
+  ownership: project-owned
+  import_mode: copy
+  cache_mode: project-local
+sidecars:
+  enacit
+  slides_dir: assets/slideson:
+      source_text: Hello world

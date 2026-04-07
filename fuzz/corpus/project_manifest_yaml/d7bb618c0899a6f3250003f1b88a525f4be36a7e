@@ -1,0 +1,10 @@
+project:
+  name: Demo
+  manifest_version: 1
+workspace:
+  ownership: project-owned
+    slides_dir: assets/slides
+input:
+  lknguage: pect:
+:nb)rjen
+outpne

@@ -1,0 +1,14 @@
+project:
+  name: Demo
+  manifest_version: 1
+workspace:
+  ownership: project-owned
+  import_mode: copy
+  cache_mode: project-local
+sidecars:
+  enabled: true
+  sync_mode: explicit
+  s,ides_dir: assets/slides
+input:
+  language: en
+output:_text: Hello world

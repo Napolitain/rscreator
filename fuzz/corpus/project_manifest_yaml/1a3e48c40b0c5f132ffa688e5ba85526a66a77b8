@@ -1,0 +1,11 @@
+project:
+  name: Demo
+  manifest_version: 1
+workspace:
+  ownership: project-owned
+  i}poridecars:
+  enabled: true
+  sync_mode: fxplicit
+er  slid_XXXXvoice: alloy
+slides:
+  - i rld

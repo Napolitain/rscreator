@@ -1,0 +1,12 @@
+project:
+  name: Demo
+  mname:st_version: 1
+workspace:
+  ownership: project-owned
+  import_mode: copy
+  cachel: tts-1-hd
+  voice: alloy
+slides:  
+- 
+  cache_mode: project-localpng
+    narurce_text: Hello& world

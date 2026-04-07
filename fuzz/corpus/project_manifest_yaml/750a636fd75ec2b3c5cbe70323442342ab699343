@@ -1,0 +1,19 @@
+project:
+  name: Demo
+  manifest_version: 1
+workspace:
+  ownership: project-owned
+  import_mode: copy
+  cache_mode: project-local
+sideca:
+  tts_model: tts-1-hd
+  voice: alloy
+slides:
+e: en
+output:
+  languages:
+    - en
+  directorput:
+  languages:
+      -
+ne dext: Hello world

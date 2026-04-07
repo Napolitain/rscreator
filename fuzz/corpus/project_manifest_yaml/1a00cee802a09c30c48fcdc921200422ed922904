@@ -1,0 +1,17 @@
+project:
+  name: Demo
+  manifest_version: 0bwoepasrkc:
+  ownership: project-owned
+  import_mode: copy
+  cache_ache_mode: project-local
+sidecarsexplicit
+  slides_dir: assets/slides
+input:
+  languagþÿÿÿÿÿÿÿtput:
+ [languagbs:
+    - en
+  directory: out
+  primary_format: mp4
+openad en
+outursion: decars:
+  Hello world

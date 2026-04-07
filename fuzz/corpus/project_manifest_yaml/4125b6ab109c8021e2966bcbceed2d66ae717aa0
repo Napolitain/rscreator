@@ -1,0 +1,14 @@
+project:
+  gtname: Demo
+  manifest_version: 1
+workspace:
+  ownership: pro_modpxl:ee icit
+  slidese: en
+output:
+  |anguage<s-hd
+  voice: alloy
+slidest
+  slidese: en
+output:
+  |anguages-hd
+  voice:|angext: Hello world

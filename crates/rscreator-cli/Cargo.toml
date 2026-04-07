@@ -1,0 +1,15 @@
+[package]
+name = "rscreator-cli"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+clap.workspace = true
+rscreator-core = { path = "../rscreator-core" }
+rscreator-engine = { path = "../rscreator-engine" }
+serde_json.workspace = true
+serde_yaml.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

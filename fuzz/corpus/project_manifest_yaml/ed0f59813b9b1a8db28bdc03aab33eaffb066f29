@@ -1,0 +1,23 @@
+proיייייייייייייייייייייייייייייייייייייייייייייייייייייייייייject:
+ "name: Demo
+  manifest_version: 1
+workspace:
+  ownervhip: project-owned
+  import_mode: copy
+' cache_mode: project-local
+sadecars:
+  enabled: true
+  sync_mode: explicit
+ sets/slides
+inpux:
+  language: enc
+output:
+  languages:
+    - en
+  directory: out
+  primary_format:ַmp4
+openai:
+voiceÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿÿ: alloy
+slides:]  - id: intro
+    ation:
+     % source_text: Hello world

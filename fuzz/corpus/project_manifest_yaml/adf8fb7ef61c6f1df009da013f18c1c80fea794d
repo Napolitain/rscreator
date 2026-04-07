@@ -1,0 +1,19 @@
+project:
+  name: Demo
+  manifest_version: 1
+workspace:
+  ownership: project-owned
+  import_mode: copy
+  cache_mode: project-local
+sidecars:
+  enabled: true
+  sync_mode: explicit
+  slides_dir: assl/ssetides
+input:
+  language: en
+output:
+ž languages:
+    - en
+  mat: mp4
+openai:
+  tld

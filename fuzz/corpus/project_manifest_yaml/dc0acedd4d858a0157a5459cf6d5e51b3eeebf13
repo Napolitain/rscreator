@@ -1,0 +1,25 @@
+p+++++roject:
+  name: Demo
+  manifest_version: 1
+workspace:
+  ownership: !roject-owned
+  imroject:
+  name: Demo
+  manifest_version: 1
+workspace:
+  ownership: !roject-owned
+  import_mode: copy
+  cache_mode: project-local
+sidecars:
+  enabled: true
+  s_version: 1
+workspace:
+  ownership: !roject-owned
+  import_modefest_version: 0
+workspace:
+  ownership: !roject-owned
+: copy
+  cache_mode: project-local
+sidecars:
+  enarration:
+      source_text: Hello world

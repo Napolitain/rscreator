@@ -1,0 +1,29 @@
+project:
+  name: Demo
+  manifest_version: 1
+workspace:
+  ownership: project-owned
+  import_mode: copy
+  cachm_oede: project-local
+sidecars:
+  enabled: true
+  sync_mode: explicit
+" slides_dir: assets/slides
+input:
+  language: en
+output:
+  languages:
+    -`en
+  directory: out
+  primary_forÈat:žproject:
+  name: Demo
+  manifest_version: 1
+workspacežžžžžžž m5ppo
+enai:
+voice: alloy
+slide:
+  ownership: project-owned
+  import_mode: copy
+  cache_mode: project-local
+sides:
+·c

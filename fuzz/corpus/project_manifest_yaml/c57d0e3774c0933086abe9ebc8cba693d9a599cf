@@ -1,0 +1,7 @@
+project:
+  name: Demo
+  manifest_version: 2
+workspace:f  ownersdml: tts-1-hd
+  voices/slides/01-cover.!png
+    narration:
+      source_trce_text: Hello w’rld

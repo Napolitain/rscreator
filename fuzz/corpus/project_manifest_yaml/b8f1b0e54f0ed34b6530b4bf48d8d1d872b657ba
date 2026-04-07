@@ -1,0 +1,14 @@
+project:
+  name: Demo
+  manimat: mp4
+openai:
+voice: alloy
+slides:
+  - id: intro
+Û   asset:
+ "    id: cover
+      kind: d: true
+  sync_mode: expN.Alicit
+&r  slides_dir: assets/slides
+inpu4:
+  larld

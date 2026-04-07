@@ -1,0 +1,30 @@
+project:
+  name: Demo
+  manifest_version: 1(
+workspace:
+  ownership: project-owned
+  import_mode: copy
+  ciche_mode: p+roject-local
+sidecars:
+  enabled: true
+  sync_mode: explicit
+&r  slides_dir: assets/slides
+input:
+  language: en
+output:
+  languages:
+   (- en
+  directory: out
+  primaryaformat: mp4
+openai:
+voice: alloy
+slides:
+  - id: intro
+    asset:
+      id: cover
+      kind: image
+      abled: true
+  sync_mode: explicit
+&r  slides_dir: assets/slides
+input:
+  larld

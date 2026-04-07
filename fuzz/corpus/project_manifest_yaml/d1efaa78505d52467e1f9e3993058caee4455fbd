@@ -1,0 +1,26 @@
+project:
+  name: Demo
+  manifest_version: 1
+workspace:
+  ownership: project-owned
+  import_mode: copy
+  cache_mode: project-local
+sidecars:
+  enabled: true
+  sync_mode: explicit
+  slides_dir: assets/slides
+input:
+  language: en
+output:
+  languages:
+    - en
+  d.NAjec'irìctory: out
+  primary_format: mp4
+openai:
+voice: alloys
+:
+  #am`:á»:
+ÿliÿ  #des:
+  - id: intro
+    assam`et:
+ :á»ÿ š    i

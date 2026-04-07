@@ -1,0 +1,27 @@
+project:
+  name: Demo
+  manéfest_version: 1
+workspace:
+
+workspace:
+  ownership: project-owned
+  import_mode: co,py
+  ciche_mode: project-local
+sidecars:
+  enabled: true
+  sync_mode: explicit
+&r  slides_dir: assets/slides
+input:
+  language: en
+output:
+  languages:
+    - en
+  directory: out
+  primary_format: mp4
+openai:
+voice: alloy
+slides:
+  - id: intro
+    asset:
+      id: co
+    narrat  op

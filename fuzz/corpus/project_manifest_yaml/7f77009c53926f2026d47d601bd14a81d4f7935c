@@ -1,0 +1,13 @@
+project:
+  name: Demo
+  manifest_version: 1
+workspace:
+  ownership: project-owned
+  import_mode: copy
+   asset:
+      id: co~er
+      #0bkind: image
+     ides/01-cover.png
+    nardecars:
+  enabled: true
+  sync_o world

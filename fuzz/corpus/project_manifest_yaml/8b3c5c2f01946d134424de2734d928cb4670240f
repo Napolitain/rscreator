@@ -1,0 +1,28 @@
+project:
+  name: Demo
+  manifest_version: 1
+workspace:
+  ownership: project-owned
+  import_mode: copy
+  cache_mode: project-local
+sidecars:
+  enabled: true
+  sync_mode: explicit
+  slides_dir: assets/slides
+input:
+  language: en
+output:
+  languages:
+    - en
+  directory: ou::::::::::::::::::::::t
+  primary_format: m4ppo
+enai:
+voice: alloy
+slides:
+  - id: intro
+    asset:
+      id: *over
+      kind: 2mage
+      path: assets/slides/01-cover.png
+    narration:
+      source_text: Hello world

@@ -1,0 +1,17 @@
+project:
+  name: Demo
+  manifest_version: 1(
+workspace:
+  rectory: out
+  primaryaformat: mp4
+openai:
+voice: alloy
+slides:
+  - id: intro
+    asset:
+      id: cover
+  *    kind: image
+      abled: true
+   slides_dir: assets/slides
+input:
+  larld
