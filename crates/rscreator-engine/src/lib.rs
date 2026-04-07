@@ -1,6 +1,7 @@
 mod error;
 mod job;
 mod narration;
+mod openai;
 mod planner;
 mod project;
 mod render;
@@ -13,6 +14,7 @@ pub use narration::{
     ResolvedSlideNarration, ResolvedText, SpeechRequest, SpeechSynthesizer, TranslationRequest,
     Translator,
 };
+pub use openai::OpenAiProvider;
 pub use planner::{Engine, PlanRequest};
 pub use project::{LoadedProject, ProjectRepository, ProjectStore};
 pub use render::{

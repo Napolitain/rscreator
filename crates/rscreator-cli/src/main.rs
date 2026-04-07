@@ -2,9 +2,8 @@ use std::{path::PathBuf, process::ExitCode};
 
 use clap::{Parser, Subcommand, ValueEnum};
 use rscreator_engine::{
-    CommandRunner, Engine, EngineError, PlanRequest, ProjectRepository, RenderRequest,
-    SidecarSyncRequest, SpeechRequest, SpeechSynthesizer, SystemCommandRunner, TranslationRequest,
-    Translator,
+    CommandRunner, Engine, OpenAiProvider, PlanRequest, ProjectRepository, RenderRequest,
+    SidecarSyncRequest, SpeechSynthesizer, SystemCommandRunner, Translator,
 };
 
 #[derive(Debug, Parser)]
@@ -76,13 +75,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 async fn execute(command: Command) -> Result<String, Box<dyn std::error::Error>> {
-    execute_with(
-        command,
-        &UnavailableTranslator,
-        &UnavailableSpeechSynthesizer,
-        &SystemCommandRunner,
-    )
-    .await
+    let openai = OpenAiProvider::from_env()?;
+    execute_with(command, &openai, &openai, &SystemCommandRunner).await
 }
 
 async fn execute_with<T, U, C>(
@@ -206,33 +200,9 @@ fn format_render_summary(summary: &rscreator_engine::RenderSummary) -> String {
     )
 }
 
-#[derive(Debug, Default, Clone, Copy)]
-struct UnavailableTranslator;
-
-impl Translator for UnavailableTranslator {
-    fn translate(&self, _request: &TranslationRequest) -> Result<String, EngineError> {
-        Err(EngineError::Provider {
-            kind: "translation",
-            message: "OpenAI translation is not wired into the CLI yet".to_owned(),
-        })
-    }
-}
-
-#[derive(Debug, Default, Clone, Copy)]
-struct UnavailableSpeechSynthesizer;
-
-impl SpeechSynthesizer for UnavailableSpeechSynthesizer {
-    fn synthesize(&self, _request: &SpeechRequest) -> Result<Vec<u8>, EngineError> {
-        Err(EngineError::Provider {
-            kind: "speech",
-            message: "OpenAI speech synthesis is not wired into the CLI yet".to_owned(),
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use std::{fs, path::PathBuf, sync::Mutex};
+    use std::{fs, path::PathBuf, process::Command as ProcessCommand, sync::Mutex};
 
     use tempfile::tempdir;
 
@@ -471,5 +441,86 @@ mod tests {
         assert!(output.contains("Rendered segments: 2"));
         assert!(project_root.join("out/output-en.mp4").exists());
         assert_eq!(command_runner.calls.lock().expect("lock calls").len(), 3);
+    }
+
+    #[tokio::test]
+    async fn execute_render_runs_with_system_ffmpeg_when_available() {
+        let ffmpeg_available = ProcessCommand::new("ffmpeg")
+            .arg("-version")
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false);
+        if !ffmpeg_available {
+            return;
+        }
+
+        let temp_dir = tempdir().expect("create tempdir");
+        let project_root = temp_dir.path().join("demo");
+
+        execute(Command::Init {
+            path: project_root.clone(),
+            name: Some("Demo".to_owned()),
+        })
+        .await
+        .expect("init command should succeed");
+
+        let slides_dir = project_root.join("assets/slides");
+        fs::write(slides_dir.join("slide1.png"), tiny_png_bytes()).expect("write slide image");
+        fs::write(slides_dir.join("slide1.wav"), tiny_wav_bytes()).expect("write wav audio");
+
+        let mut manifest = ProjectManifest::starter("Demo");
+        manifest.slides = vec![rscreator_core::SlideSpec {
+            id: rscreator_core::SlideId::new("slide1").expect("valid slide id"),
+            asset: rscreator_core::AssetRef {
+                id: rscreator_core::AssetId::new("asset1").expect("valid asset id"),
+                kind: rscreator_core::AssetKind::Image,
+                path: "assets/slides/slide1.png".to_owned(),
+            },
+            narration: rscreator_core::SlideNarration {
+                audio_overrides: [(
+                    LanguageTag::new("en").expect("valid language"),
+                    "assets/slides/slide1.wav".to_owned(),
+                )]
+                .into_iter()
+                .collect(),
+                ..rscreator_core::SlideNarration::default()
+            },
+        }];
+        rscreator_engine::ProjectRepository::save_manifest(
+            &WorkspacePaths::new(&project_root),
+            &manifest,
+        )
+        .expect("save manifest");
+
+        let output = execute(Command::Render {
+            path: project_root.clone(),
+        })
+        .await
+        .expect("render command should succeed");
+
+        let rendered = project_root.join("out/output-en.mp4");
+        let metadata = fs::metadata(&rendered).expect("rendered output metadata");
+
+        assert!(output.contains("Rendered project"));
+        assert!(metadata.len() > 0);
+    }
+
+    fn tiny_png_bytes() -> &'static [u8] {
+        &[
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00,
+            0x00, 0x90, 0x77, 0x53, 0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08,
+            0xD7, 0x63, 0xF8, 0xCF, 0xC0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D,
+            0xB1, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+        ]
+    }
+
+    fn tiny_wav_bytes() -> &'static [u8] {
+        &[
+            0x52, 0x49, 0x46, 0x46, 0x26, 0x00, 0x00, 0x00, 0x57, 0x41, 0x56, 0x45, 0x66, 0x6D,
+            0x74, 0x20, 0x10, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x40, 0x1F, 0x00, 0x00,
+            0x80, 0x3E, 0x00, 0x00, 0x02, 0x00, 0x10, 0x00, 0x64, 0x61, 0x74, 0x61, 0x02, 0x00,
+            0x00, 0x00, 0x00, 0x00,
+        ]
     }
 }
