@@ -43,6 +43,7 @@ macro_rules! identifier_type {
 }
 
 identifier_type!(AssetId, "asset");
+identifier_type!(SegmentId, "segment");
 identifier_type!(SlideId, "slide");
 
 fn normalize_identifier(kind: &'static str, value: &str) -> Result<String, CoreError> {
@@ -69,7 +70,7 @@ fn normalize_identifier(kind: &'static str, value: &str) -> Result<String, CoreE
 
 #[cfg(test)]
 mod tests {
-    use super::{AssetId, SlideId};
+    use super::{AssetId, SegmentId, SlideId};
 
     #[test]
     fn lowercases_identifiers() {
@@ -78,6 +79,12 @@ mod tests {
 
         assert_eq!(slide_id.as_str(), "intro_01");
         assert_eq!(asset_id.as_str(), "cover-image");
+        assert_eq!(
+            SegmentId::new("Scene_01")
+                .expect("valid segment id")
+                .as_str(),
+            "scene_01"
+        );
     }
 
     #[test]

@@ -5,12 +5,15 @@ use std::{
 };
 
 use blake3::Hasher;
-use rscreator_core::{LanguageTag, MediaAlignment, OutputFormat};
+use rscreator_core::{AssetKind, ClipTrim, LanguageTag, MediaAlignment, OutputFormat};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     EngineError, LoadedProject, ProjectStore,
-    narration::{LanguageNarration, SpeechSynthesizer, Translator, resolve_narration_for_project},
+    narration::{
+        LanguageNarration, ResolvedSegmentNarration, ResolvedSegmentSource, SpeechSynthesizer,
+        Translator, resolve_narration_for_project,
+    },
 };
 
 const DEFAULT_WIDTH: u32 = 1920;
@@ -180,13 +183,13 @@ fn render_language<C: CommandRunner>(
 ) -> Result<RenderedLanguage, EngineError> {
     let mut segment_cache_hits = 0;
     let mut rendered_segments = 0;
-    let mut segment_paths = Vec::with_capacity(language.slides.len());
+    let mut segment_paths = Vec::with_capacity(language.segments.len());
 
-    for slide in &language.slides {
+    for segment in &language.segments {
         let segment_path = segment_cache_path(
             &project.workspace,
             &language.language,
-            slide,
+            segment,
             project.manifest.timing.media_alignment,
         )?;
         if cached_file_exists(&segment_path)? {
@@ -194,8 +197,7 @@ fn render_language<C: CommandRunner>(
         } else {
             render_segment(
                 command_runner,
-                &slide.asset_path,
-                slide.audio.path(),
+                segment,
                 &segment_path,
                 project.manifest.timing.media_alignment,
             )?;
@@ -234,31 +236,167 @@ fn render_language<C: CommandRunner>(
 
 fn render_segment<C: CommandRunner>(
     command_runner: &C,
-    asset_path: &Path,
-    audio_path: &Path,
+    segment: &ResolvedSegmentNarration,
     output_path: &Path,
     media_alignment: MediaAlignment,
 ) -> Result<(), EngineError> {
-    match renderable_asset_kind(asset_path) {
-        Some(RenderableAssetKind::Image) => {
-            render_image_segment(command_runner, asset_path, audio_path, output_path)
-        }
-        Some(RenderableAssetKind::Video) => render_video_segment(
-            command_runner,
+    match &segment.source {
+        ResolvedSegmentSource::Slide {
+            asset_kind,
             asset_path,
-            audio_path,
-            output_path,
-            media_alignment,
+            ..
+        } => match asset_kind {
+            AssetKind::Image => {
+                let audio = segment.audio.as_ref().ok_or_else(|| {
+                    EngineError::InvalidNarration(format!(
+                        "slide segment `{}` requires resolved audio before rendering",
+                        segment.segment_id
+                    ))
+                })?;
+                render_image_segment(command_runner, asset_path, audio.path(), output_path)
+            }
+            AssetKind::Video => render_video_segment(
+                command_runner,
+                VideoSegmentRenderSpec {
+                    video_path: asset_path,
+                    trim: None,
+                    narration_audio_path: segment.audio.as_ref().map(AudioPath::path),
+                    output_path,
+                    media_alignment,
+                },
+            ),
+            AssetKind::Pdf => Err(EngineError::UnsupportedRender(format!(
+                "PDF assets must be expanded during `rscreator sync` before rendering: `{}`",
+                asset_path.display()
+            ))),
+        },
+        ResolvedSegmentSource::SourceClip { path, trim } => render_video_segment(
+            command_runner,
+            VideoSegmentRenderSpec {
+                video_path: path,
+                trim: *trim,
+                narration_audio_path: segment.audio.as_ref().map(AudioPath::path),
+                output_path,
+                media_alignment,
+            },
         ),
-        None if is_pdf_asset(asset_path) => Err(EngineError::UnsupportedRender(format!(
-            "PDF assets must be expanded during `rscreator sync` before rendering: `{}`",
-            asset_path.display()
-        ))),
-        None => Err(EngineError::UnsupportedRender(format!(
-            "unsupported renderable asset `{}`; only image and video slides are currently supported",
-            asset_path.display()
-        ))),
     }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct VideoSegmentRenderSpec<'a> {
+    video_path: &'a Path,
+    trim: Option<ClipTrim>,
+    narration_audio_path: Option<&'a Path>,
+    output_path: &'a Path,
+    media_alignment: MediaAlignment,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum SupplementalAudio<'a> {
+    Narration(&'a Path),
+    Silence,
+}
+
+fn render_video_segment<C: CommandRunner>(
+    command_runner: &C,
+    input: VideoSegmentRenderSpec<'_>,
+) -> Result<(), EngineError> {
+    let parent = input.output_path.parent().ok_or_else(|| {
+        EngineError::UnsupportedRender(format!(
+            "segment path `{}` has no parent",
+            input.output_path.display()
+        ))
+    })?;
+    fs::create_dir_all(parent).map_err(|source| EngineError::CreateCacheDirectory {
+        path: parent.to_path_buf(),
+        source,
+    })?;
+
+    let scale_filter = format!(
+        "scale={DEFAULT_WIDTH}:{DEFAULT_HEIGHT}:force_original_aspect_ratio=decrease,pad={DEFAULT_WIDTH}:{DEFAULT_HEIGHT}:(ow-iw)/2:(oh-ih)/2,setsar=1"
+    );
+    let video_info = probe_video_info(command_runner, input.video_path)?;
+    let source_duration = input
+        .trim
+        .map(ClipTrim::duration_seconds)
+        .unwrap_or(video_info.duration_seconds);
+    let target_duration = match (input.media_alignment, input.narration_audio_path) {
+        (MediaAlignment::Slide, Some(audio_path)) => {
+            probe_media_duration(command_runner, audio_path)?
+        }
+        _ => source_duration,
+    };
+
+    let supplemental_audio = match input.narration_audio_path {
+        Some(path) => Some(SupplementalAudio::Narration(path)),
+        None if !video_info.has_embedded_audio => Some(SupplementalAudio::Silence),
+        None => None,
+    };
+
+    let mut args = vec!["-y".to_owned()];
+    if input.media_alignment == MediaAlignment::Slide && input.narration_audio_path.is_some() {
+        args.push("-stream_loop".to_owned());
+        args.push("-1".to_owned());
+    }
+    if let Some(trim) = input.trim {
+        args.push("-ss".to_owned());
+        args.push(trim.start.as_ffmpeg());
+        args.push("-t".to_owned());
+        args.push(format!("{:.3}", trim.duration_seconds()));
+    }
+    args.push("-i".to_owned());
+    args.push(input.video_path.display().to_string());
+    if let Some(audio) = supplemental_audio {
+        match audio {
+            SupplementalAudio::Narration(path) => {
+                args.push("-i".to_owned());
+                args.push(path.display().to_string());
+            }
+            SupplementalAudio::Silence => {
+                args.push("-f".to_owned());
+                args.push("lavfi".to_owned());
+                args.push("-i".to_owned());
+                args.push("anullsrc=channel_layout=stereo:sample_rate=48000".to_owned());
+            }
+        }
+    }
+
+    let mut filters = vec![format!("[0:v]{scale_filter}[v]")];
+    let audio_map = match supplemental_audio {
+        Some(SupplementalAudio::Narration(_)) if video_info.has_embedded_audio => {
+            let duration_mode = match input.media_alignment {
+                MediaAlignment::Video => "first",
+                MediaAlignment::Slide => "shortest",
+            };
+            filters.push(format!(
+                "[0:a:0][1:a:0]amix=inputs=2:duration={duration_mode}:dropout_transition=0[a]"
+            ));
+            "[a]".to_owned()
+        }
+        Some(SupplementalAudio::Narration(_)) => "1:a:0".to_owned(),
+        Some(SupplementalAudio::Silence) => "1:a:0".to_owned(),
+        None => "0:a:0".to_owned(),
+    };
+
+    args.push("-filter_complex".to_owned());
+    args.push(filters.join(";"));
+    args.push("-map".to_owned());
+    args.push("[v]".to_owned());
+    args.push("-map".to_owned());
+    args.push(audio_map);
+    args.push("-c:v".to_owned());
+    args.push("libx264".to_owned());
+    args.push("-c:a".to_owned());
+    args.push("aac".to_owned());
+    args.push("-b:a".to_owned());
+    args.push("192k".to_owned());
+    args.push("-pix_fmt".to_owned());
+    args.push("yuv420p".to_owned());
+    args.push("-t".to_owned());
+    args.push(format!("{target_duration:.2}"));
+    args.push(input.output_path.display().to_string());
+    command_runner.run("ffmpeg", &args)
 }
 
 fn render_image_segment<C: CommandRunner>(
@@ -307,75 +445,59 @@ fn render_image_segment<C: CommandRunner>(
     command_runner.run("ffmpeg", &args)
 }
 
-fn render_video_segment<C: CommandRunner>(
-    command_runner: &C,
-    video_path: &Path,
-    audio_path: &Path,
-    output_path: &Path,
+fn segment_cache_path(
+    workspace: &rscreator_core::WorkspacePaths,
+    language: &LanguageTag,
+    segment: &ResolvedSegmentNarration,
     media_alignment: MediaAlignment,
-) -> Result<(), EngineError> {
-    let parent = output_path.parent().ok_or_else(|| {
-        EngineError::UnsupportedRender(format!(
-            "segment path `{}` has no parent",
-            output_path.display()
-        ))
-    })?;
-    fs::create_dir_all(parent).map_err(|source| EngineError::CreateCacheDirectory {
-        path: parent.to_path_buf(),
-        source,
-    })?;
-
-    let scale_filter = format!(
-        "scale={DEFAULT_WIDTH}:{DEFAULT_HEIGHT}:force_original_aspect_ratio=decrease,pad={DEFAULT_WIDTH}:{DEFAULT_HEIGHT}:(ow-iw)/2:(oh-ih)/2,setsar=1"
-    );
-    let video_info = probe_video_info(command_runner, video_path)?;
-    let target_duration = match media_alignment {
-        MediaAlignment::Video => video_info.duration_seconds,
-        MediaAlignment::Slide => probe_media_duration(command_runner, audio_path)?,
-    };
-
-    let mut args = vec!["-y".to_owned()];
-    if media_alignment == MediaAlignment::Slide {
-        args.push("-stream_loop".to_owned());
-        args.push("-1".to_owned());
+) -> Result<PathBuf, EngineError> {
+    let mut hasher = Hasher::new();
+    hasher.update(b"segment-v3");
+    hasher.update(&fs::read(segment.source.asset_path()).map_err(|source| {
+        EngineError::ReadCacheFile {
+            path: segment.source.asset_path().to_path_buf(),
+            source,
+        }
+    })?);
+    if let Some(audio) = &segment.audio {
+        hasher.update(
+            &fs::read(audio.path()).map_err(|source| EngineError::ReadCacheFile {
+                path: audio.path().to_path_buf(),
+                source,
+            })?,
+        );
+    } else {
+        hasher.update(b"source-audio");
     }
-    args.push("-i".to_owned());
-    args.push(video_path.display().to_string());
-    args.push("-i".to_owned());
-    args.push(audio_path.display().to_string());
-
-    let mut filters = vec![format!("[0:v]{scale_filter}[v]")];
-    let mut audio_map = "1:a:0".to_owned();
-
-    if video_info.has_embedded_audio {
-        let duration_mode = match media_alignment {
-            MediaAlignment::Video => "first",
-            MediaAlignment::Slide => "shortest",
-        };
-        filters.push(format!(
-            "[0:a:0][1:a:0]amix=inputs=2:duration={duration_mode}:dropout_transition=0[a]"
-        ));
-        audio_map = "[a]".to_owned();
+    if let Some(text) = segment.text.text() {
+        hasher.update(text.as_bytes());
     }
-
-    args.push("-filter_complex".to_owned());
-    args.push(filters.join(";"));
-    args.push("-map".to_owned());
-    args.push("[v]".to_owned());
-    args.push("-map".to_owned());
-    args.push(audio_map);
-    args.push("-c:v".to_owned());
-    args.push("libx264".to_owned());
-    args.push("-c:a".to_owned());
-    args.push("aac".to_owned());
-    args.push("-b:a".to_owned());
-    args.push("192k".to_owned());
-    args.push("-pix_fmt".to_owned());
-    args.push("yuv420p".to_owned());
-    args.push("-t".to_owned());
-    args.push(format!("{target_duration:.2}"));
-    args.push(output_path.display().to_string());
-    command_runner.run("ffmpeg", &args)
+    match &segment.source {
+        ResolvedSegmentSource::Slide {
+            asset_kind,
+            slide_id,
+            ..
+        } => {
+            hasher.update(b"slide");
+            hasher.update(slide_id.as_str().as_bytes());
+            if *asset_kind == AssetKind::Video {
+                hasher.update(media_alignment.as_str().as_bytes());
+            }
+        }
+        ResolvedSegmentSource::SourceClip { trim, .. } => {
+            hasher.update(b"source-clip");
+            if let Some(trim) = trim {
+                hasher.update(trim.start.as_ffmpeg().as_bytes());
+                hasher.update(trim.end.as_ffmpeg().as_bytes());
+            }
+            hasher.update(media_alignment.as_str().as_bytes());
+        }
+    }
+    let hash = hasher.finalize().to_hex().to_string();
+    Ok(workspace
+        .segment_cache_dir()
+        .join(language.as_str())
+        .join(format!("{hash}.mp4")))
 }
 
 fn concatenate_segments<C: CommandRunner>(
@@ -425,42 +547,6 @@ fn concatenate_segments<C: CommandRunner>(
     let result = command_runner.run("ffmpeg", &args);
     let _ = fs::remove_file(&concat_list_path);
     result
-}
-
-fn segment_cache_path(
-    workspace: &rscreator_core::WorkspacePaths,
-    language: &LanguageTag,
-    slide: &crate::ResolvedSlideNarration,
-    media_alignment: MediaAlignment,
-) -> Result<PathBuf, EngineError> {
-    let mut hasher = Hasher::new();
-    hasher.update(b"segment-v2");
-    hasher.update(
-        &fs::read(&slide.asset_path).map_err(|source| EngineError::ReadCacheFile {
-            path: slide.asset_path.clone(),
-            source,
-        })?,
-    );
-    hasher.update(
-        &fs::read(slide.audio.path()).map_err(|source| EngineError::ReadCacheFile {
-            path: slide.audio.path().to_path_buf(),
-            source,
-        })?,
-    );
-    if let Some(text) = slide.text.text() {
-        hasher.update(text.as_bytes());
-    }
-    if matches!(
-        renderable_asset_kind(&slide.asset_path),
-        Some(RenderableAssetKind::Video)
-    ) {
-        hasher.update(media_alignment.as_str().as_bytes());
-    }
-    let hash = hasher.finalize().to_hex().to_string();
-    Ok(workspace
-        .segment_cache_dir()
-        .join(language.as_str())
-        .join(format!("{hash}.mp4")))
 }
 
 fn render_cache_path(
@@ -611,53 +697,6 @@ fn copy_file(source: &Path, destination: &Path) -> Result<(), EngineError> {
     Ok(())
 }
 
-fn is_supported_image(path: &Path) -> bool {
-    matches!(
-        path.extension()
-            .and_then(|extension| extension.to_str())
-            .map(|extension| extension.to_ascii_lowercase()),
-        Some(extension) if extension == "png" || extension == "jpg" || extension == "jpeg"
-    )
-}
-
-fn is_supported_video(path: &Path) -> bool {
-    matches!(
-        path.extension()
-            .and_then(|extension| extension.to_str())
-            .map(|extension| extension.to_ascii_lowercase()),
-        Some(extension)
-            if extension == "mp4"
-                || extension == "mov"
-                || extension == "mkv"
-                || extension == "webm"
-    )
-}
-
-fn is_pdf_asset(path: &Path) -> bool {
-    matches!(
-        path.extension()
-            .and_then(|extension| extension.to_str())
-            .map(|extension| extension.to_ascii_lowercase()),
-        Some(extension) if extension == "pdf"
-    )
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RenderableAssetKind {
-    Image,
-    Video,
-}
-
-fn renderable_asset_kind(path: &Path) -> Option<RenderableAssetKind> {
-    if is_supported_image(path) {
-        Some(RenderableAssetKind::Image)
-    } else if is_supported_video(path) {
-        Some(RenderableAssetKind::Video)
-    } else {
-        None
-    }
-}
-
 fn escape_concat_path(path: &Path) -> String {
     path.display().to_string().replace('\'', "'\\''")
 }
@@ -747,7 +786,11 @@ mod tests {
                     b"4.20\n".to_vec()
                 }
             } else if args.iter().any(|arg| arg == "stream=codec_type") {
-                b"video\naudio\n".to_vec()
+                if last_arg.ends_with("mute.mp4") {
+                    b"video\n".to_vec()
+                } else {
+                    b"video\naudio\n".to_vec()
+                }
             } else {
                 Vec::new()
             };
@@ -974,6 +1017,117 @@ mod tests {
                 .iter()
                 .any(|arg| arg.contains("amix=inputs=2:duration=shortest:dropout_transition=0[a]"))
         );
+    }
+
+    #[test]
+    fn render_supports_trimmed_source_clip_timeline_items() {
+        let temp_dir = tempdir().expect("create tempdir");
+        ProjectRepository::initialize(temp_dir.path(), "Demo").expect("initialize project");
+        let clips_dir = temp_dir.path().join("assets/clips");
+        fs::create_dir_all(&clips_dir).expect("create clips directory");
+        fs::write(clips_dir.join("clip.mp4"), "video").expect("write clip");
+
+        let mut manifest = ProjectManifest::starter("Demo");
+        manifest.timeline = vec![rscreator_core::TimelineItem::SourceClip(
+            rscreator_core::SourceClipSpec {
+                id: rscreator_core::SegmentId::new("clip-segment").expect("valid segment id"),
+                path: "assets/clips/clip.mp4".to_owned(),
+                trim: Some(rscreator_core::ClipTrim {
+                    start: rscreator_core::MediaTimestamp::try_from("00:00:01.000".to_owned())
+                        .expect("valid timestamp"),
+                    end: rscreator_core::MediaTimestamp::try_from("00:00:03.500".to_owned())
+                        .expect("valid timestamp"),
+                }),
+                narration: rscreator_core::SlideNarration::default(),
+            },
+        )];
+        ProjectRepository::save_manifest(
+            &rscreator_core::WorkspacePaths::new(temp_dir.path()),
+            &manifest,
+        )
+        .expect("save manifest");
+
+        let command_runner = MockCommandRunner::default();
+        let summary = render_with_store(
+            &ProjectRepository,
+            &RenderRequest::new(temp_dir.path()),
+            &NoopTranslator,
+            &NoopSpeechSynthesizer,
+            &command_runner,
+        )
+        .expect("render should succeed");
+
+        let clip_path = clips_dir.join("clip.mp4").display().to_string();
+        let calls = command_runner.calls.lock().expect("lock calls");
+        let ffmpeg_call = calls
+            .iter()
+            .find(|(program, args)| program == "ffmpeg" && args.iter().any(|arg| arg == &clip_path))
+            .expect("ffmpeg clip render call should be recorded");
+        assert_eq!(summary.rendered_segments, 1);
+        assert_eq!(summary.outputs[0].segment_count, 1);
+        assert!(ffmpeg_call.1.starts_with(&[
+            "-y".to_owned(),
+            "-ss".to_owned(),
+            "00:00:01.000".to_owned(),
+            "-t".to_owned(),
+            "2.500".to_owned(),
+            "-i".to_owned(),
+            clip_path,
+        ]));
+        assert!(!ffmpeg_call.1.contains(&"-stream_loop".to_owned()));
+        assert_eq!(ffmpeg_call.1.iter().filter(|arg| *arg == "-i").count(), 1);
+        assert!(ffmpeg_call.1.contains(&"0:a:0".to_owned()));
+    }
+
+    #[test]
+    fn render_injects_silence_for_mute_source_clip_segments() {
+        let temp_dir = tempdir().expect("create tempdir");
+        ProjectRepository::initialize(temp_dir.path(), "Demo").expect("initialize project");
+        let clips_dir = temp_dir.path().join("assets/clips");
+        fs::create_dir_all(&clips_dir).expect("create clips directory");
+        fs::write(clips_dir.join("mute.mp4"), "video").expect("write clip");
+
+        let mut manifest = ProjectManifest::starter("Demo");
+        manifest.timeline = vec![rscreator_core::TimelineItem::SourceClip(
+            rscreator_core::SourceClipSpec {
+                id: rscreator_core::SegmentId::new("mute-segment").expect("valid segment id"),
+                path: "assets/clips/mute.mp4".to_owned(),
+                trim: None,
+                narration: rscreator_core::SlideNarration::default(),
+            },
+        )];
+        ProjectRepository::save_manifest(
+            &rscreator_core::WorkspacePaths::new(temp_dir.path()),
+            &manifest,
+        )
+        .expect("save manifest");
+
+        let command_runner = MockCommandRunner::default();
+        render_with_store(
+            &ProjectRepository,
+            &RenderRequest::new(temp_dir.path()),
+            &NoopTranslator,
+            &NoopSpeechSynthesizer,
+            &command_runner,
+        )
+        .expect("render should succeed");
+
+        let clip_path = clips_dir.join("mute.mp4").display().to_string();
+        let calls = command_runner.calls.lock().expect("lock calls");
+        let ffmpeg_call = calls
+            .iter()
+            .find(|(program, args)| program == "ffmpeg" && args.iter().any(|arg| arg == &clip_path))
+            .expect("ffmpeg clip render call should be recorded");
+        assert!(ffmpeg_call.1.windows(4).any(|window| {
+            window
+                == [
+                    "-f".to_owned(),
+                    "lavfi".to_owned(),
+                    "-i".to_owned(),
+                    "anullsrc=channel_layout=stereo:sample_rate=48000".to_owned(),
+                ]
+        }));
+        assert!(ffmpeg_call.1.contains(&"1:a:0".to_owned()));
     }
 
     #[test]

@@ -44,6 +44,10 @@ impl WorkspacePaths {
         self.cache_dir().join("segments")
     }
 
+    pub fn clip_cache_dir(&self) -> PathBuf {
+        self.cache_dir().join("clips")
+    }
+
     pub fn render_cache_dir(&self) -> PathBuf {
         self.cache_dir().join("renders")
     }
@@ -59,6 +63,7 @@ impl WorkspacePaths {
             self.cache_dir(),
             self.translation_cache_dir(),
             self.tts_cache_dir(),
+            self.clip_cache_dir(),
             self.segment_cache_dir(),
             self.render_cache_dir(),
             self.out_dir(),
@@ -81,6 +86,10 @@ mod tests {
         assert_eq!(
             workspace.slides_dir().to_string_lossy(),
             "/tmp/project/assets/slides"
+        );
+        assert_eq!(
+            workspace.clip_cache_dir().to_string_lossy(),
+            "/tmp/project/cache/clips"
         );
         assert_eq!(
             workspace.segment_cache_dir().to_string_lossy(),

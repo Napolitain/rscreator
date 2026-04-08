@@ -1,11 +1,12 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
+    fmt,
     path::{Component, Path},
 };
 
 use serde::{Deserialize, Serialize};
 
-use crate::{AssetId, CoreError, LanguageTag, SlideId};
+use crate::{AssetId, CoreError, LanguageTag, SegmentId, SlideId};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -24,6 +25,8 @@ pub struct ProjectManifest {
     pub openai: OpenAiConfig,
     #[serde(default)]
     pub slides: Vec<SlideSpec>,
+    #[serde(default)]
+    pub timeline: Vec<TimelineItem>,
 }
 
 impl ProjectManifest {
@@ -47,6 +50,7 @@ impl ProjectManifest {
             timing: TimingConfig::default(),
             openai: OpenAiConfig::default(),
             slides: Vec::new(),
+            timeline: Vec::new(),
         }
     }
 
@@ -145,33 +149,100 @@ impl ProjectManifest {
                 &slide.asset.path,
                 Some("assets"),
             )?;
+            validate_narration(&format!("slides[{index}].narration"), &slide.narration)?;
+        }
 
-            if let Some(text) = &slide.narration.source_text
-                && text.trim().is_empty()
-            {
-                return Err(CoreError::InvalidManifest(format!(
-                    "slides[{index}].narration.source_text must not be empty when present"
-                )));
-            }
+        let mut segment_ids = BTreeSet::new();
+        for (index, item) in self.timeline.iter().enumerate() {
+            match item {
+                TimelineItem::Slide { id, slide } => {
+                    if !segment_ids.insert(id.clone()) {
+                        return Err(CoreError::InvalidManifest(format!(
+                            "timeline[{index}].id `{id}` is duplicated"
+                        )));
+                    }
 
-            for (language, text_override) in &slide.narration.text_overrides {
-                if text_override.trim().is_empty() {
-                    return Err(CoreError::InvalidManifest(format!(
-                        "slides[{index}].narration.text_overrides[{language}] must not be empty"
-                    )));
+                    if !slide_ids.contains(slide) {
+                        return Err(CoreError::InvalidManifest(format!(
+                            "timeline[{index}].slide references unknown slide `{slide}`"
+                        )));
+                    }
                 }
-            }
+                TimelineItem::SourceClip(clip) => {
+                    if !segment_ids.insert(clip.id.clone()) {
+                        return Err(CoreError::InvalidManifest(format!(
+                            "timeline[{index}].id `{}` is duplicated",
+                            clip.id
+                        )));
+                    }
 
-            for (language, audio_override_path) in &slide.narration.audio_overrides {
-                validate_relative_path(
-                    &format!("slides[{index}].narration.audio_overrides[{language}]"),
-                    audio_override_path,
-                    Some("assets"),
-                )?;
+                    validate_relative_path(
+                        &format!("timeline[{index}].path"),
+                        &clip.path,
+                        Some("assets"),
+                    )?;
+                    if !is_supported_timeline_video_path(&clip.path) {
+                        return Err(CoreError::InvalidManifest(format!(
+                            "timeline[{index}].path `{}` must reference a supported video asset",
+                            clip.path
+                        )));
+                    }
+
+                    if let Some(trim) = &clip.trim
+                        && trim.end <= trim.start
+                    {
+                        return Err(CoreError::InvalidManifest(format!(
+                            "timeline[{index}].trim.end must be greater than trim.start"
+                        )));
+                    }
+
+                    validate_narration(&format!("timeline[{index}].narration"), &clip.narration)?;
+                }
             }
         }
 
         Ok(())
+    }
+
+    pub fn segment_specs(&self) -> Result<Vec<SegmentSpec>, CoreError> {
+        if self.timeline.is_empty() {
+            return self
+                .slides
+                .iter()
+                .cloned()
+                .map(|slide| {
+                    Ok(SegmentSpec::Slide {
+                        id: SegmentId::new(slide.id.as_str())?,
+                        slide,
+                    })
+                })
+                .collect();
+        }
+
+        let slide_map = self
+            .slides
+            .iter()
+            .cloned()
+            .map(|slide| (slide.id.clone(), slide))
+            .collect::<BTreeMap<_, _>>();
+
+        self.timeline
+            .iter()
+            .map(|item| match item {
+                TimelineItem::Slide { id, slide } => {
+                    let slide = slide_map.get(slide).cloned().ok_or_else(|| {
+                        CoreError::InvalidManifest(format!(
+                            "timeline item `{id}` references unknown slide `{slide}`"
+                        ))
+                    })?;
+                    Ok(SegmentSpec::Slide {
+                        id: id.clone(),
+                        slide,
+                    })
+                }
+                TimelineItem::SourceClip(clip) => Ok(SegmentSpec::SourceClip(clip.clone())),
+            })
+            .collect()
     }
 }
 
@@ -312,6 +383,52 @@ impl MediaAlignment {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct MediaTimestamp(u64);
+
+impl MediaTimestamp {
+    pub fn new(value: impl AsRef<str>) -> Result<Self, CoreError> {
+        Self::try_from(value.as_ref().to_owned()).map_err(CoreError::InvalidManifest)
+    }
+
+    pub const fn as_millis(self) -> u64 {
+        self.0
+    }
+
+    pub fn as_seconds_f64(self) -> f64 {
+        self.0 as f64 / 1_000.0
+    }
+
+    pub fn as_ffmpeg(self) -> String {
+        let hours = self.0 / 3_600_000;
+        let minutes = (self.0 % 3_600_000) / 60_000;
+        let seconds = (self.0 % 60_000) / 1_000;
+        let millis = self.0 % 1_000;
+        format!("{hours:02}:{minutes:02}:{seconds:02}.{millis:03}")
+    }
+}
+
+impl TryFrom<String> for MediaTimestamp {
+    type Error = String;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        parse_media_timestamp(&value).map(Self)
+    }
+}
+
+impl From<MediaTimestamp> for String {
+    fn from(value: MediaTimestamp) -> Self {
+        value.as_ffmpeg()
+    }
+}
+
+impl fmt::Display for MediaTimestamp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.as_ffmpeg())
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum OutputFormat {
@@ -418,6 +535,59 @@ pub struct SlideSpec {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum TimelineItem {
+    Slide { id: SegmentId, slide: SlideId },
+    SourceClip(SourceClipSpec),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SourceClipSpec {
+    pub id: SegmentId,
+    pub path: String,
+    #[serde(default)]
+    pub trim: Option<ClipTrim>,
+    #[serde(default)]
+    pub narration: SlideNarration,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ClipTrim {
+    pub start: MediaTimestamp,
+    pub end: MediaTimestamp,
+}
+
+impl ClipTrim {
+    pub fn duration_seconds(self) -> f64 {
+        (self.end.as_millis() - self.start.as_millis()) as f64 / 1_000.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SegmentSpec {
+    Slide { id: SegmentId, slide: SlideSpec },
+    SourceClip(SourceClipSpec),
+}
+
+impl SegmentSpec {
+    pub fn id(&self) -> &SegmentId {
+        match self {
+            Self::Slide { id, .. } => id,
+            Self::SourceClip(clip) => &clip.id,
+        }
+    }
+
+    pub fn narration(&self) -> Option<&SlideNarration> {
+        match self {
+            Self::Slide { slide, .. } => Some(&slide.narration),
+            Self::SourceClip(clip) => Some(&clip.narration),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct AssetRef {
     pub id: AssetId,
@@ -442,6 +612,101 @@ pub struct SlideNarration {
     pub text_overrides: BTreeMap<LanguageTag, String>,
     #[serde(default)]
     pub audio_overrides: BTreeMap<LanguageTag, String>,
+}
+
+fn validate_narration(field_prefix: &str, narration: &SlideNarration) -> Result<(), CoreError> {
+    if let Some(text) = &narration.source_text
+        && text.trim().is_empty()
+    {
+        return Err(CoreError::InvalidManifest(format!(
+            "{field_prefix}.source_text must not be empty when present"
+        )));
+    }
+
+    for (language, text_override) in &narration.text_overrides {
+        if text_override.trim().is_empty() {
+            return Err(CoreError::InvalidManifest(format!(
+                "{field_prefix}.text_overrides[{language}] must not be empty"
+            )));
+        }
+    }
+
+    for (language, audio_override_path) in &narration.audio_overrides {
+        validate_relative_path(
+            &format!("{field_prefix}.audio_overrides[{language}]"),
+            audio_override_path,
+            Some("assets"),
+        )?;
+    }
+
+    Ok(())
+}
+
+fn is_supported_timeline_video_path(path: &str) -> bool {
+    matches!(
+        Path::new(path)
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .map(|extension| extension.to_ascii_lowercase()),
+        Some(extension)
+            if extension == "mp4"
+                || extension == "mov"
+                || extension == "mkv"
+                || extension == "webm"
+    )
+}
+
+fn parse_media_timestamp(value: &str) -> Result<u64, String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        return Err("timestamp must not be empty".to_owned());
+    }
+
+    let parts = trimmed.split(':').collect::<Vec<_>>();
+    if parts.is_empty() || parts.len() > 3 {
+        return Err(format!("invalid timestamp `{trimmed}`"));
+    }
+
+    let parse_component = |component: &str| {
+        component
+            .parse::<u64>()
+            .map_err(|_| format!("invalid timestamp `{trimmed}`"))
+    };
+
+    let seconds_part = parts.last().copied().unwrap_or_default();
+    let (whole_seconds, millis) = if let Some((seconds, fraction)) = seconds_part.split_once('.') {
+        let whole_seconds = seconds
+            .parse::<u64>()
+            .map_err(|_| format!("invalid timestamp `{trimmed}`"))?;
+        let mut millis = fraction.chars().take(3).collect::<String>();
+        while millis.len() < 3 {
+            millis.push('0');
+        }
+        let millis = millis
+            .parse::<u64>()
+            .map_err(|_| format!("invalid timestamp `{trimmed}`"))?;
+        (whole_seconds, millis)
+    } else {
+        (
+            seconds_part
+                .parse::<u64>()
+                .map_err(|_| format!("invalid timestamp `{trimmed}`"))?,
+            0,
+        )
+    };
+
+    let minutes = if parts.len() >= 2 {
+        parse_component(parts[parts.len() - 2])?
+    } else {
+        0
+    };
+    let hours = if parts.len() == 3 {
+        parse_component(parts[0])?
+    } else {
+        0
+    };
+
+    Ok(hours * 3_600_000 + minutes * 60_000 + whole_seconds * 1_000 + millis)
 }
 
 fn validate_relative_path(
@@ -531,8 +796,9 @@ mod tests {
     use crate::{AssetId, LanguageTag, SlideId};
 
     use super::{
-        AssetKind, AssetRef, MediaAlignment, ProjectManifest, SlideNarration, SlideSpec,
-        SpeechSpeed, TtsLanguageConfig,
+        AssetKind, AssetRef, ClipTrim, MediaAlignment, MediaTimestamp, ProjectManifest, SegmentId,
+        SegmentSpec, SlideNarration, SlideSpec, SourceClipSpec, SpeechSpeed, TimelineItem,
+        TtsLanguageConfig,
     };
 
     fn make_slide(index: usize) -> SlideSpec {
@@ -625,6 +891,67 @@ mod tests {
             SpeechSpeed::new(1.25).expect("valid speed").fixed_key(),
             "1.250"
         );
+    }
+
+    #[test]
+    fn timeline_segment_specs_follow_explicit_order() {
+        let mut manifest = ProjectManifest::starter("Demo");
+        let slide0 = make_slide(0);
+        let slide1 = make_slide(1);
+        let trim = ClipTrim {
+            start: MediaTimestamp::try_from("00:00:01.000".to_owned()).expect("valid timestamp"),
+            end: MediaTimestamp::try_from("00:00:03.500".to_owned()).expect("valid timestamp"),
+        };
+        manifest.slides = vec![slide0.clone(), slide1.clone()];
+        manifest.timeline = vec![
+            TimelineItem::SourceClip(SourceClipSpec {
+                id: SegmentId::new("clip-segment").expect("valid segment id"),
+                path: "assets/clips/clip.mp4".to_owned(),
+                trim: Some(trim),
+                narration: SlideNarration::default(),
+            }),
+            TimelineItem::Slide {
+                id: SegmentId::new("slide-1-segment").expect("valid segment id"),
+                slide: slide1.id.clone(),
+            },
+            TimelineItem::Slide {
+                id: SegmentId::new("slide-0-segment").expect("valid segment id"),
+                slide: slide0.id.clone(),
+            },
+        ];
+
+        let segments = manifest.segment_specs().expect("timeline should expand");
+
+        assert!(matches!(
+            &segments[0],
+            SegmentSpec::SourceClip(clip)
+                if clip.id.as_str() == "clip-segment" && clip.trim == Some(trim)
+        ));
+        assert!(matches!(
+            &segments[1],
+            SegmentSpec::Slide { id, slide } if id.as_str() == "slide-1-segment" && slide.id == slide1.id
+        ));
+        assert!(matches!(
+            &segments[2],
+            SegmentSpec::Slide { id, slide } if id.as_str() == "slide-0-segment" && slide.id == slide0.id
+        ));
+    }
+
+    #[test]
+    fn timeline_source_clip_trim_must_increase() {
+        let mut manifest = ProjectManifest::starter("Demo");
+        manifest.timeline = vec![TimelineItem::SourceClip(SourceClipSpec {
+            id: SegmentId::new("clip-segment").expect("valid segment id"),
+            path: "assets/clips/clip.mp4".to_owned(),
+            trim: Some(ClipTrim {
+                start: MediaTimestamp::try_from("00:00:03.000".to_owned())
+                    .expect("valid timestamp"),
+                end: MediaTimestamp::try_from("00:00:03.000".to_owned()).expect("valid timestamp"),
+            }),
+            narration: SlideNarration::default(),
+        })];
+
+        assert!(manifest.validate().is_err());
     }
 
     fn language_tag_strategy() -> impl Strategy<Value = LanguageTag> {

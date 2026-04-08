@@ -4,7 +4,7 @@ use std::{
 };
 
 use blake3::Hasher;
-use rscreator_core::{LanguageTag, SlideId, SpeechSpeed};
+use rscreator_core::{AssetKind, ClipTrim, LanguageTag, SegmentId, SlideId, SpeechSpeed};
 use serde::{Deserialize, Serialize};
 
 use crate::{EngineError, LoadedProject, ProjectStore};
@@ -86,15 +86,38 @@ pub struct NarrationResolution {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LanguageNarration {
     pub language: LanguageTag,
-    pub slides: Vec<ResolvedSlideNarration>,
+    pub segments: Vec<ResolvedSegmentNarration>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ResolvedSlideNarration {
-    pub slide_id: SlideId,
-    pub asset_path: PathBuf,
+pub struct ResolvedSegmentNarration {
+    pub segment_id: SegmentId,
+    pub source: ResolvedSegmentSource,
     pub text: ResolvedText,
-    pub audio: ResolvedAudio,
+    pub audio: Option<ResolvedAudio>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum ResolvedSegmentSource {
+    Slide {
+        slide_id: SlideId,
+        asset_kind: AssetKind,
+        asset_path: PathBuf,
+    },
+    SourceClip {
+        path: PathBuf,
+        trim: Option<ClipTrim>,
+    },
+}
+
+impl ResolvedSegmentSource {
+    pub fn asset_path(&self) -> &Path {
+        match self {
+            Self::Slide { asset_path, .. } => asset_path,
+            Self::SourceClip { path, .. } => path,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,17 +172,16 @@ where
     U: SpeechSynthesizer,
 {
     let mut languages = Vec::new();
+    let segment_specs = project.manifest.segment_specs()?;
 
     for language in &project.manifest.output.languages {
-        let slides = project
-            .manifest
-            .slides
+        let segments = segment_specs
             .iter()
-            .map(|slide| resolve_slide(project, slide, language, translator, synthesizer))
+            .map(|segment| resolve_segment(project, segment, language, translator, synthesizer))
             .collect::<Result<Vec<_>, EngineError>>()?;
         languages.push(LanguageNarration {
             language: language.clone(),
-            slides,
+            segments,
         });
     }
 
@@ -169,8 +191,8 @@ where
     let mut synthesis_cache_hits = 0;
 
     for language in &languages {
-        for slide in &language.slides {
-            if let ResolvedText::Translated { cache_hit, .. } = &slide.text {
+        for segment in &language.segments {
+            if let ResolvedText::Translated { cache_hit, .. } = &segment.text {
                 if *cache_hit {
                     translation_cache_hits += 1;
                 } else {
@@ -178,7 +200,7 @@ where
                 }
             }
 
-            if let ResolvedAudio::Synthesized { cache_hit, .. } = &slide.audio {
+            if let Some(ResolvedAudio::Synthesized { cache_hit, .. }) = &segment.audio {
                 if *cache_hit {
                     synthesis_cache_hits += 1;
                 } else {
@@ -199,28 +221,68 @@ where
     })
 }
 
-fn resolve_slide<T, U>(
+fn resolve_segment<T, U>(
     project: &LoadedProject,
-    slide: &rscreator_core::SlideSpec,
+    segment: &rscreator_core::SegmentSpec,
     language: &LanguageTag,
     translator: &T,
     synthesizer: &U,
-) -> Result<ResolvedSlideNarration, EngineError>
+) -> Result<ResolvedSegmentNarration, EngineError>
 where
     T: Translator,
     U: SpeechSynthesizer,
 {
-    let asset_path = resolve_manifest_asset_path(project.workspace.root(), &slide.asset.path)?;
+    let (segment_id, source, narration) = match segment {
+        rscreator_core::SegmentSpec::Slide { id, slide } => {
+            let asset_path =
+                resolve_manifest_asset_path(project.workspace.root(), &slide.asset.path)?;
+            (
+                id.clone(),
+                ResolvedSegmentSource::Slide {
+                    slide_id: slide.id.clone(),
+                    asset_kind: slide.asset.kind,
+                    asset_path,
+                },
+                &slide.narration,
+            )
+        }
+        rscreator_core::SegmentSpec::SourceClip(clip) => {
+            let asset_path = resolve_manifest_asset_path(project.workspace.root(), &clip.path)?;
+            (
+                clip.id.clone(),
+                ResolvedSegmentSource::SourceClip {
+                    path: asset_path,
+                    trim: clip.trim,
+                },
+                &clip.narration,
+            )
+        }
+    };
+
+    let asset_path = source.asset_path().to_path_buf();
     if !asset_path.exists() {
         return Err(EngineError::MissingAsset(asset_path));
     }
 
-    let text = resolve_text(project, slide, language, translator)?;
-    let audio = resolve_audio(project, slide, language, &text, synthesizer)?;
+    let label = match &source {
+        ResolvedSegmentSource::Slide { slide_id, .. } => slide_id.as_str().to_owned(),
+        ResolvedSegmentSource::SourceClip { .. } => segment_id.as_str().to_owned(),
+    };
 
-    Ok(ResolvedSlideNarration {
-        slide_id: slide.id.clone(),
-        asset_path,
+    let text = resolve_text(project, narration, language, translator)?;
+    let audio = resolve_audio(
+        project,
+        narration,
+        language,
+        &text,
+        synthesizer,
+        !matches!(source, ResolvedSegmentSource::SourceClip { .. }),
+        &label,
+    )?;
+
+    Ok(ResolvedSegmentNarration {
+        segment_id,
+        source,
         text,
         audio,
     })
@@ -228,25 +290,25 @@ where
 
 fn resolve_text<T>(
     project: &LoadedProject,
-    slide: &rscreator_core::SlideSpec,
+    narration: &rscreator_core::SlideNarration,
     language: &LanguageTag,
     translator: &T,
 ) -> Result<ResolvedText, EngineError>
 where
     T: Translator,
 {
-    if let Some(text) = slide.narration.text_overrides.get(language) {
+    if let Some(text) = narration.text_overrides.get(language) {
         return Ok(ResolvedText::Override { text: text.clone() });
     }
 
     if language == &project.manifest.input.language {
-        if let Some(text) = &slide.narration.source_text {
+        if let Some(text) = &narration.source_text {
             return Ok(ResolvedText::Source { text: text.clone() });
         }
         return Ok(ResolvedText::None);
     }
 
-    let Some(source_text) = &slide.narration.source_text else {
+    let Some(source_text) = &narration.source_text else {
         return Ok(ResolvedText::None);
     };
 
@@ -273,8 +335,7 @@ where
         return Err(EngineError::Provider {
             kind: "translation",
             message: format!(
-                "translator returned empty text for slide `{}` and language `{language}`",
-                slide.id
+                "translator returned empty text for segment and language `{language}`"
             ),
         });
     }
@@ -288,29 +349,33 @@ where
 
 fn resolve_audio<U>(
     project: &LoadedProject,
-    slide: &rscreator_core::SlideSpec,
+    narration: &rscreator_core::SlideNarration,
     language: &LanguageTag,
     text: &ResolvedText,
     synthesizer: &U,
-) -> Result<ResolvedAudio, EngineError>
+    require_audio: bool,
+    label: &str,
+) -> Result<Option<ResolvedAudio>, EngineError>
 where
     U: SpeechSynthesizer,
 {
-    if let Some(path) = slide.narration.audio_overrides.get(language) {
+    if let Some(path) = narration.audio_overrides.get(language) {
         let resolved_path = resolve_manifest_asset_path(project.workspace.root(), path)?;
         if !resolved_path.exists() {
             return Err(EngineError::MissingAsset(resolved_path));
         }
-        return Ok(ResolvedAudio::Prerecorded {
+        return Ok(Some(ResolvedAudio::Prerecorded {
             path: resolved_path,
-        });
+        }));
     }
 
     let Some(text) = text.text() else {
-        return Err(EngineError::InvalidNarration(format!(
-            "slide `{}` has no audio override or usable text for language `{language}`",
-            slide.id
-        )));
+        if require_audio {
+            return Err(EngineError::InvalidNarration(format!(
+                "segment `{label}` has no audio override or usable text for language `{language}`"
+            )));
+        }
+        return Ok(None);
     };
 
     let speech_request = SpeechRequest {
@@ -335,10 +400,10 @@ where
     let audio_cache_path = speech_cache_path(&project.workspace, language, &speech_request);
 
     if cached_audio_exists(&audio_cache_path)? {
-        return Ok(ResolvedAudio::Synthesized {
+        return Ok(Some(ResolvedAudio::Synthesized {
             path: audio_cache_path,
             cache_hit: true,
-        });
+        }));
     }
 
     let synthesized_audio = synthesizer.synthesize(&speech_request)?;
@@ -346,17 +411,16 @@ where
         return Err(EngineError::Provider {
             kind: "speech",
             message: format!(
-                "speech synthesizer returned empty audio for slide `{}` and language `{language}`",
-                slide.id
+                "speech synthesizer returned empty audio for segment `{label}` and language `{language}`"
             ),
         });
     }
     write_cached_bytes(&audio_cache_path, &synthesized_audio)?;
 
-    Ok(ResolvedAudio::Synthesized {
+    Ok(Some(ResolvedAudio::Synthesized {
         path: audio_cache_path,
         cache_hit: false,
-    })
+    }))
 }
 
 fn resolve_manifest_asset_path(root: &Path, manifest_path: &str) -> Result<PathBuf, EngineError> {
@@ -439,7 +503,10 @@ mod tests {
 
     use tempfile::tempdir;
 
-    use rscreator_core::{LanguageTag, ProjectManifest, SpeechSpeed, TtsLanguageConfig};
+    use rscreator_core::{
+        ClipTrim, LanguageTag, MediaTimestamp, ProjectManifest, SegmentId, SlideNarration,
+        SourceClipSpec, SpeechSpeed, TimelineItem, TtsLanguageConfig,
+    };
 
     use crate::{EngineError, ProjectRepository};
 
@@ -548,11 +615,11 @@ mod tests {
         assert_eq!(resolution.translated_count, 0);
         assert_eq!(resolution.synthesized_count, 0);
         assert!(matches!(
-            resolution.languages[0].slides[0].audio,
-            ResolvedAudio::Prerecorded { .. }
+            resolution.languages[0].segments[0].audio,
+            Some(ResolvedAudio::Prerecorded { .. })
         ));
         assert!(matches!(
-            resolution.languages[1].slides[0].text,
+            resolution.languages[1].segments[0].text,
             ResolvedText::Override { .. }
         ));
         assert!(translator.calls.lock().expect("lock translator").is_empty());
@@ -613,18 +680,18 @@ mod tests {
         assert_eq!(translator.calls.lock().expect("lock translator").len(), 1);
         assert_eq!(synthesizer.calls.lock().expect("lock synthesizer").len(), 2);
         assert!(matches!(
-            second.languages[1].slides[0].text,
+            second.languages[1].segments[0].text,
             ResolvedText::Translated {
                 cache_hit: true,
                 ..
             }
         ));
         assert!(matches!(
-            second.languages[0].slides[0].audio,
-            ResolvedAudio::Synthesized {
+            second.languages[0].segments[0].audio,
+            Some(ResolvedAudio::Synthesized {
                 cache_hit: true,
                 ..
-            }
+            })
         ));
     }
 
@@ -674,6 +741,57 @@ mod tests {
         assert_eq!(calls[0].speed, SpeechSpeed::default());
         assert_eq!(calls[1].voice, "nova");
         assert_eq!(calls[1].speed, SpeechSpeed::new(1.25).expect("valid speed"));
+    }
+
+    #[test]
+    fn narration_resolution_allows_source_clip_without_generated_narration() {
+        let (temp_dir, mut manifest) = setup_project();
+        let clips_dir = temp_dir.path().join("assets/clips");
+        fs::create_dir_all(&clips_dir).expect("create clips directory");
+        fs::write(clips_dir.join("clip.mp4"), "video").expect("write clip");
+        let trim = ClipTrim {
+            start: MediaTimestamp::try_from("00:00:01.000".to_owned()).expect("valid timestamp"),
+            end: MediaTimestamp::try_from("00:00:03.500".to_owned()).expect("valid timestamp"),
+        };
+        manifest.timeline = vec![TimelineItem::SourceClip(SourceClipSpec {
+            id: SegmentId::new("clip-segment").expect("valid segment id"),
+            path: "assets/clips/clip.mp4".to_owned(),
+            trim: Some(trim),
+            narration: SlideNarration::default(),
+        })];
+        ProjectRepository::save_manifest(
+            &rscreator_core::WorkspacePaths::new(temp_dir.path()),
+            &manifest,
+        )
+        .expect("save manifest");
+
+        let translator = MockTranslator::default();
+        let synthesizer = MockSpeechSynthesizer::default();
+        let resolution = resolve_narration_with_store(
+            &ProjectRepository,
+            &NarrationRequest::new(temp_dir.path()),
+            &translator,
+            &synthesizer,
+        )
+        .expect("resolve narration");
+
+        assert_eq!(resolution.translated_count, 0);
+        assert_eq!(resolution.synthesized_count, 0);
+        assert!(matches!(
+            &resolution.languages[0].segments[0].source,
+            super::ResolvedSegmentSource::SourceClip { trim: Some(source_trim), .. }
+                if *source_trim == trim
+        ));
+        assert_eq!(resolution.languages[0].segments[0].text, ResolvedText::None);
+        assert_eq!(resolution.languages[0].segments[0].audio, None);
+        assert!(translator.calls.lock().expect("lock translator").is_empty());
+        assert!(
+            synthesizer
+                .calls
+                .lock()
+                .expect("lock synthesizer")
+                .is_empty()
+        );
     }
 
     #[test]

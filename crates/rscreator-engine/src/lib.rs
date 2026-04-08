@@ -11,8 +11,8 @@ pub use error::EngineError;
 pub use job::{RenderEvent, RenderJob, RenderJobId, RenderResult};
 pub use narration::{
     LanguageNarration, NarrationRequest, NarrationResolution, ResolvedAudio,
-    ResolvedSlideNarration, ResolvedText, SpeechRequest, SpeechSynthesizer, TranslationRequest,
-    Translator,
+    ResolvedSegmentNarration, ResolvedSegmentSource, ResolvedText, SpeechRequest,
+    SpeechSynthesizer, TranslationRequest, Translator,
 };
 pub use openai::OpenAiProvider;
 pub use planner::{Engine, PlanRequest};

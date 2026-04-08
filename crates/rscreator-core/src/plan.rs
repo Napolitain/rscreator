@@ -3,7 +3,10 @@ use std::path::PathBuf;
 use blake3::Hasher;
 use serde::{Deserialize, Serialize};
 
-use crate::{AssetRef, LanguageTag, OutputFormat, ProjectManifest, SlideId, WorkspacePaths};
+use crate::{
+    AssetRef, ClipTrim, LanguageTag, OutputFormat, ProjectManifest, SegmentId, SlideId,
+    WorkspacePaths,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RenderPlan {
@@ -13,12 +16,14 @@ pub struct RenderPlan {
     pub input_language: LanguageTag,
     pub output_languages: Vec<LanguageTag>,
     pub slide_count: usize,
+    pub segment_count: usize,
     pub output_directory: PathBuf,
     pub primary_format: OutputFormat,
     pub cache_layout: CacheLayout,
     pub cache_key_seed: String,
     pub stages: Vec<PlanStage>,
     pub slides: Vec<PlannedSlide>,
+    pub segments: Vec<PlannedSegment>,
 }
 
 impl RenderPlan {
@@ -30,6 +35,12 @@ impl RenderPlan {
             .iter()
             .map(PlannedSlide::from)
             .collect::<Vec<_>>();
+        let segments = manifest
+            .segment_specs()
+            .expect("render plans require a valid manifest timeline")
+            .into_iter()
+            .map(PlannedSegment::from)
+            .collect::<Vec<_>>();
 
         Self {
             project_name: manifest.project.name.clone(),
@@ -38,12 +49,14 @@ impl RenderPlan {
             input_language: manifest.input.language.clone(),
             output_languages,
             slide_count: manifest.slides.len(),
+            segment_count: segments.len(),
             output_directory: workspace.root().join(&manifest.output.directory),
             primary_format: manifest.output.primary_format,
             cache_layout: CacheLayout::from_workspace(workspace),
             cache_key_seed: build_cache_key_seed(manifest),
             stages,
             slides,
+            segments,
         }
     }
 }
@@ -52,6 +65,7 @@ impl RenderPlan {
 pub struct CacheLayout {
     pub translations: PathBuf,
     pub tts: PathBuf,
+    pub clips: PathBuf,
     pub segments: PathBuf,
     pub renders: PathBuf,
 }
@@ -61,6 +75,7 @@ impl CacheLayout {
         Self {
             translations: workspace.translation_cache_dir(),
             tts: workspace.tts_cache_dir(),
+            clips: workspace.clip_cache_dir(),
             segments: workspace.segment_cache_dir(),
             renders: workspace.render_cache_dir(),
         }
@@ -88,6 +103,42 @@ impl From<&crate::SlideSpec> for PlannedSlide {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum PlannedSegment {
+    Slide {
+        id: SegmentId,
+        slide: PlannedSlide,
+    },
+    SourceClip {
+        id: SegmentId,
+        path: String,
+        trim: Option<ClipTrim>,
+        source_text_present: bool,
+        text_override_languages: Vec<LanguageTag>,
+        audio_override_languages: Vec<LanguageTag>,
+    },
+}
+
+impl From<crate::SegmentSpec> for PlannedSegment {
+    fn from(value: crate::SegmentSpec) -> Self {
+        match value {
+            crate::SegmentSpec::Slide { id, slide } => Self::Slide {
+                id,
+                slide: PlannedSlide::from(&slide),
+            },
+            crate::SegmentSpec::SourceClip(clip) => Self::SourceClip {
+                id: clip.id,
+                path: clip.path,
+                trim: clip.trim,
+                source_text_present: clip.narration.source_text.is_some(),
+                text_override_languages: clip.narration.text_overrides.keys().cloned().collect(),
+                audio_override_languages: clip.narration.audio_overrides.keys().cloned().collect(),
+            },
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum PlanStage {
@@ -108,11 +159,18 @@ fn build_stages(manifest: &ProjectManifest, output_languages: &[LanguageTag]) ->
         stages.push(PlanStage::ResolveTranslations);
     }
 
-    if manifest.slides.iter().any(|slide| {
-        slide.narration.source_text.is_some()
-            || !slide.narration.text_overrides.is_empty()
-            || !slide.narration.audio_overrides.is_empty()
-    }) {
+    if manifest
+        .segment_specs()
+        .expect("render plans require a valid manifest timeline")
+        .iter()
+        .any(|segment| {
+            segment.narration().is_some_and(|narration| {
+                narration.source_text.is_some()
+                    || !narration.text_overrides.is_empty()
+                    || !narration.audio_overrides.is_empty()
+            })
+        })
+    {
         stages.push(PlanStage::ResolveNarration);
     }
 
@@ -126,6 +184,7 @@ fn build_cache_key_seed(manifest: &ProjectManifest) -> String {
     hasher.update(manifest.project.name.as_bytes());
     hasher.update(manifest.input.language.as_str().as_bytes());
     hasher.update(manifest.output.directory.as_bytes());
+    hasher.update(manifest.timing.media_alignment.as_str().as_bytes());
 
     for language in &manifest.output.languages {
         hasher.update(language.as_str().as_bytes());
@@ -151,6 +210,34 @@ fn build_cache_key_seed(manifest: &ProjectManifest) -> String {
         }
     }
 
+    for item in &manifest.timeline {
+        match item {
+            crate::TimelineItem::Slide { id, slide } => {
+                hasher.update(id.as_str().as_bytes());
+                hasher.update(slide.as_str().as_bytes());
+            }
+            crate::TimelineItem::SourceClip(clip) => {
+                hasher.update(clip.id.as_str().as_bytes());
+                hasher.update(clip.path.as_bytes());
+                if let Some(trim) = clip.trim {
+                    hasher.update(trim.start.as_ffmpeg().as_bytes());
+                    hasher.update(trim.end.as_ffmpeg().as_bytes());
+                }
+                if let Some(source_text) = &clip.narration.source_text {
+                    hasher.update(source_text.as_bytes());
+                }
+                for (language, text) in &clip.narration.text_overrides {
+                    hasher.update(language.as_str().as_bytes());
+                    hasher.update(text.as_bytes());
+                }
+                for (language, path) in &clip.narration.audio_overrides {
+                    hasher.update(language.as_str().as_bytes());
+                    hasher.update(path.as_bytes());
+                }
+            }
+        }
+    }
+
     hasher.finalize().to_hex().to_string()
 }
 
@@ -159,11 +246,11 @@ mod tests {
     use proptest::prelude::*;
 
     use crate::{
-        AssetId, AssetKind, AssetRef, LanguageTag, ProjectManifest, SlideId, SlideNarration,
-        SlideSpec,
+        AssetId, AssetKind, AssetRef, ClipTrim, LanguageTag, MediaTimestamp, ProjectManifest,
+        SegmentId, SlideId, SlideNarration, SlideSpec, SourceClipSpec, TimelineItem,
     };
 
-    use super::{PlanStage, RenderPlan, WorkspacePaths};
+    use super::{PlanStage, PlannedSegment, RenderPlan, WorkspacePaths};
 
     #[test]
     fn render_plan_includes_cache_and_output_paths() {
@@ -216,6 +303,54 @@ mod tests {
                 PlanStage::AssembleOutputs
             ]
         );
+    }
+
+    #[test]
+    fn render_plan_tracks_timeline_segments_and_clip_cache() {
+        let workspace = WorkspacePaths::new("/tmp/demo");
+        let mut manifest = ProjectManifest::starter("Demo");
+        manifest.slides.push(SlideSpec {
+            id: SlideId::new("intro").expect("valid slide id"),
+            asset: AssetRef {
+                id: AssetId::new("cover").expect("valid asset id"),
+                kind: AssetKind::Image,
+                path: "assets/slides/01-cover.png".to_owned(),
+            },
+            narration: SlideNarration::default(),
+        });
+        manifest.timeline = vec![
+            TimelineItem::Slide {
+                id: SegmentId::new("intro-segment").expect("valid segment id"),
+                slide: manifest.slides[0].id.clone(),
+            },
+            TimelineItem::SourceClip(SourceClipSpec {
+                id: SegmentId::new("clip-segment").expect("valid segment id"),
+                path: "assets/clips/clip.mp4".to_owned(),
+                trim: Some(ClipTrim {
+                    start: MediaTimestamp::try_from("00:00:01.000".to_owned())
+                        .expect("valid timestamp"),
+                    end: MediaTimestamp::try_from("00:00:03.500".to_owned())
+                        .expect("valid timestamp"),
+                }),
+                narration: SlideNarration::default(),
+            }),
+        ];
+
+        let plan = RenderPlan::build(&workspace, &manifest);
+
+        assert_eq!(plan.slide_count, 1);
+        assert_eq!(plan.segment_count, 2);
+        assert_eq!(plan.cache_layout.clips, workspace.clip_cache_dir());
+        assert!(matches!(
+            &plan.segments[0],
+            PlannedSegment::Slide { id, slide }
+                if id.as_str() == "intro-segment" && slide.id.as_str() == "intro"
+        ));
+        assert!(matches!(
+            &plan.segments[1],
+            PlannedSegment::SourceClip { id, trim: Some(trim), .. }
+                if id.as_str() == "clip-segment" && trim.duration_seconds() == 2.5
+        ));
     }
 
     proptest! {
